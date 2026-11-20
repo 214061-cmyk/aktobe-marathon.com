@@ -256,6 +256,18 @@ export default async function handler(req, res) {
         });
       }
 
+      // Enforce strict SPF/DKIM/DMARC alignment: if smtpUser is a full email on another domain
+      // (e.g. scan@alex-asu.kz while fromEmail is info@aktobe-marathon.kz), send From/Envelope as smtpUser
+      // and keep configured fromEmail as Reply-To so Gmail DMARC strict alignment passes.
+      const userDomain = user.includes('@') ? user.split('@')[1].trim().toLowerCase() : '';
+      const configuredFromDomain = fromEmail.includes('@') ? fromEmail.split('@')[1].trim().toLowerCase() : '';
+      const isCrossDomainMismatch = Boolean(user.includes('@') && userDomain && configuredFromDomain !== userDomain);
+
+      const effectiveFromEmail = isCrossDomainMismatch ? user : fromEmail;
+      const effectiveFromDomain = (isCrossDomainMismatch ? userDomain : configuredFromDomain) || fromEmailDomain;
+      const effectiveFromHeader = `"${fromName}" <${effectiveFromEmail}>`;
+      const effectiveReplyTo = isCrossDomainMismatch ? `"${fromName}" <${fromEmail}>` : effectiveFromHeader;
+
       let sentCount = 0;
       const errors = [];
 
@@ -265,25 +277,25 @@ export default async function handler(req, res) {
         const plainText = htmlToPlainText(personalizedHtml);
         const isBulk = recipients.length > 1;
         const msgUnique = `${Date.now()}.${Math.random().toString(36).substring(2, 9)}`;
-        const messageId = `<${msgUnique}@${fromEmailDomain}>`;
+        const messageId = `<${msgUnique}@${effectiveFromDomain}>`;
 
         const headers = {
+          'MIME-Version': '1.0',
           'X-Mailer': 'AktobeMarathon Mail Service',
-          'Message-ID': messageId
+          'Message-ID': messageId,
+          'List-Unsubscribe': `<mailto:${effectiveFromEmail}?subject=unsubscribe>, <https://aktobe-marathoncom.vercel.app/>`
         };
         if (isBulk) {
-          headers['List-Unsubscribe'] = `<mailto:${fromEmail}?subject=unsubscribe>, <https://aktobe-marathoncom.vercel.app/>`;
           headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-          headers['Precedence'] = 'bulk';
         }
 
         try {
           await transporter.sendMail({
-            from: fromHeader,
+            from: effectiveFromHeader,
             to: rec.email,
-            replyTo: fromHeader,
+            replyTo: effectiveReplyTo,
             envelope: {
-              from: fromEmail,
+              from: effectiveFromEmail,
               to: rec.email
             },
             messageId,

@@ -1186,7 +1186,17 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
 
                   <button
                     type="button"
-                    onClick={() => setServerConfig({ ...serverConfig, provider: 'smtp' })}
+                    onClick={() => {
+                      const smtpUser = (serverConfig.smtpUser || '').trim();
+                      const shouldAlign =
+                        smtpUser.includes('@') &&
+                        (!serverConfig.fromEmail || serverConfig.fromEmail.trim().toLowerCase() === 'info@aktobe-marathon.kz');
+                      setServerConfig({
+                        ...serverConfig,
+                        provider: 'smtp',
+                        ...(shouldAlign ? { fromEmail: smtpUser } : {})
+                      });
+                    }}
                     className={`p-3 rounded-xl border text-left transition-all ${
                       serverConfig.provider === 'smtp'
                         ? 'border-rose-500 bg-rose-500/10'
@@ -1197,7 +1207,7 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
                       SMTP Сервер
                       {serverConfig.provider === 'smtp' && <CheckCircle2 className="w-3.5 h-3.5 text-rose-400" />}
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1">Яндекс, Mail.ru, Gmail</div>
+                    <div className="text-[11px] text-slate-400 mt-1">Без суточных лимитов (корпоративный SMTP)</div>
                   </button>
 
                   <button
@@ -1257,7 +1267,7 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
                   />
                   {serverConfig.provider === 'smtp' && (
                     <p className="text-[10px] text-slate-400 mt-1">
-                      💡 Совет: Корпоративные SMTP-серверы часто блокируют отправку, если <code>From</code> отличается от логина авторизации (<strong>{serverConfig.smtpUser || 'логин'}</strong>).
+                      💡 Важно для Gmail: используйте адрес авторизации (например, <strong>{serverConfig.smtpUser || 'scan@alex-asu.kz'}</strong>) для 100% прохождения SPF + DKIM + DMARC. При указании другого домена сервер автоматически подставит логин в From, а выбранный адрес укажет в Reply-To.
                     </p>
                   )}
                 </div>
@@ -1326,7 +1336,20 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
                       <input
                         type="text"
                         value={serverConfig.smtpUser || ''}
-                        onChange={e => setServerConfig({ ...serverConfig, smtpUser: e.target.value })}
+                        onChange={e => {
+                          const nextUser = e.target.value;
+                          const trimmedUser = nextUser.trim();
+                          const currentFrom = (serverConfig.fromEmail || '').trim().toLowerCase();
+                          const prevUser = (serverConfig.smtpUser || '').trim().toLowerCase();
+                          const shouldAlign =
+                            trimmedUser.includes('@') &&
+                            (!currentFrom || currentFrom === 'info@aktobe-marathon.kz' || (prevUser && currentFrom === prevUser));
+                          setServerConfig({
+                            ...serverConfig,
+                            smtpUser: nextUser,
+                            ...(shouldAlign ? { fromEmail: trimmedUser } : {})
+                          });
+                        }}
                         className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-white text-xs"
                         placeholder="user@yandex.ru"
                       />
