@@ -315,7 +315,7 @@ class MarathonStorage {
         .select('*')
         .order('registration_date', { ascending: false });
 
-      if (!partsErr && dbParts && dbParts.length > 0) {
+      if (!partsErr && dbParts) {
         const fetched = dbParts.map(dbToParticipant);
         const fetchedIds = new Set(fetched.map(p => p.id));
         const nowMs = Date.now();
@@ -325,6 +325,17 @@ class MarathonStorage {
           return !isNaN(regTime) && nowMs - regTime < 30000;
         });
         this.participants = [...recentLocal, ...fetched];
+
+        // Recalculate registeredCount on all distances from actual participants
+        this.events = this.events.map(ev => ({
+          ...ev,
+          distances: ev.distances.map(d => ({
+            ...d,
+            registeredCount: this.participants.filter(
+              p => p.eventId === ev.id && p.distanceId === d.id
+            ).length
+          }))
+        }));
       }
 
       // Persist local cache & notify UI
@@ -668,15 +679,21 @@ class MarathonStorage {
 
   public deleteParticipant(id: string): void {
     const p = this.participants.find(part => part.id === id);
+    this.participants = this.participants.filter(item => item.id !== id);
     if (p) {
       const event = this.getEventById(p.eventId);
       const distance = event?.distances.find(d => d.id === p.distanceId);
-      if (distance && distance.registeredCount > 0) {
-        distance.registeredCount -= 1;
+      if (event && distance) {
+        distance.registeredCount = this.participants.filter(
+          item => item.eventId === event.id && item.distanceId === distance.id
+        ).length;
+        this.saveEvent(event);
+      } else {
+        this.persist();
       }
+    } else {
+      this.persist();
     }
-    this.participants = this.participants.filter(item => item.id !== id);
-    this.persist();
 
     // Async sync to SQL Database
     if (supabase) {
