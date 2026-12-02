@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Mail, Send, Users, Settings, Image as ImageIcon, Eye, Smartphone, Monitor,
   Plus, Trash2, CheckCircle2, AlertCircle, RefreshCw, Download, Upload,
-  Search, ShieldAlert, Sparkles, ExternalLink, Copy, Check, Info, FileSpreadsheet
+  Search, ShieldAlert, Sparkles, ExternalLink, Copy, Check, Info, FileSpreadsheet,
+  Clock, RotateCcw
 } from 'lucide-react';
 import { marathonStorage } from '../../services/marathonStorage';
 import type { NewsletterContact, EmailTemplate, EmailServerConfig } from '../../types/marathon';
@@ -12,6 +13,51 @@ import * as XLSX from 'xlsx';
 interface NewsletterManagerProps {
   onBanContact?: (contact: NewsletterContact) => void;
 }
+
+const MAILING_STATE_STORAGE_KEY = 'aktobe_mailing_campaign_state_v1';
+
+interface MailingCampaignState {
+  dailyDate: string;
+  dailySentCount: number;
+  dailyLimit: number;
+  autoDailyEnabled: boolean;
+  sentByTemplate: Record<string, string[]>;
+}
+
+const getTodayDateStr = (): string => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const loadInitialMailingState = (): MailingCampaignState => {
+  const today = getTodayDateStr();
+  try {
+    const raw = localStorage.getItem(MAILING_STATE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const isSameDay = parsed.dailyDate === today;
+      return {
+        dailyDate: today,
+        dailySentCount: isSameDay ? Number(parsed.dailySentCount || 0) : 0,
+        dailyLimit: parsed.dailyLimit !== undefined ? Number(parsed.dailyLimit) : 200,
+        autoDailyEnabled: Boolean(parsed.autoDailyEnabled),
+        sentByTemplate: parsed.sentByTemplate && typeof parsed.sentByTemplate === 'object' ? parsed.sentByTemplate : {}
+      };
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return {
+    dailyDate: today,
+    dailySentCount: 0,
+    dailyLimit: 200,
+    autoDailyEnabled: false,
+    sentByTemplate: {}
+  };
+};
 
 export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanContact }) => {
   const [activeTab, setActiveTab] = useState<'templates' | 'subscribers' | 'server'>('templates');
@@ -49,6 +95,19 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
   const [massSendProgress, setMassSendProgress] = useState({ current: 0, total: 0, sent: 0, failed: 0, percent: 0 });
   const [massSendLogs, setMassSendLogs] = useState<string[]>([]);
   const cancelSendRef = useRef(false);
+  const [mailingState, setMailingState] = useState<MailingCampaignState>(() => loadInitialMailingState());
+
+  const persistMailingState = (updater: (prev: MailingCampaignState) => MailingCampaignState) => {
+    setMailingState(prev => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(MAILING_STATE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // File upload ref for image
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -343,11 +402,9 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
     reader.readAsBinaryString(file);
   };
 
-  // Mass mailing loop
-  const handleStartMassMailing = async () => {
-    if (!currentTemplate) return;
-    
-    // Determine audience
+  // Compute audience & remaining daily batch
+  const campaignStats = useMemo(() => {
+    const today = getTodayDateStr();
     let audience = subscribers.filter(s => (s.active ?? (s.status === 'active')));
     if (massSendAudience === 'reg') {
       audience = audience.filter(s => s.source === 'website_registration' || s.source.includes('Регистрация'));
@@ -355,29 +412,88 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
       audience = audience.filter(s => s.source === 'archive_import' || s.source.includes('Архив'));
     }
 
+    const tplId = currentTemplate?.id || 'default';
+    const sentList = mailingState.sentByTemplate[tplId] || [];
+    const sentSet = new Set(sentList.map(e => e.toLowerCase()));
+    const remainingAudience = audience.filter(s => !sentSet.has((s.email || '').trim().toLowerCase()));
+    const alreadySentCount = audience.length - remainingAudience.length;
+
+    const effectiveDailySent = mailingState.dailyDate === today ? mailingState.dailySentCount : 0;
+    const limit = mailingState.dailyLimit;
+    const remainingQuotaToday = limit > 0 ? Math.max(0, limit - effectiveDailySent) : remainingAudience.length;
+    const batchSizeNow = Math.min(remainingAudience.length, remainingQuotaToday);
+    const estimatedDaysLeft = limit > 0 && remainingAudience.length > 0 ? Math.ceil(remainingAudience.length / limit) : 0;
+    const overallPercent = audience.length > 0 ? Math.round((alreadySentCount / audience.length) * 100) : 0;
+
+    return {
+      audience,
+      remainingAudience,
+      alreadySentCount,
+      effectiveDailySent,
+      limit,
+      remainingQuotaToday,
+      batchSizeNow,
+      estimatedDaysLeft,
+      overallPercent
+    };
+  }, [subscribers, massSendAudience, currentTemplate?.id, mailingState]);
+
+  // Mass mailing loop (batch-aware with daily limit & resume tracking)
+  const handleStartMassMailing = async (skipConfirm = false) => {
+    if (!currentTemplate) return;
+
+    const { audience, remainingAudience, batchSizeNow, effectiveDailySent, limit } = campaignStats;
+
     if (audience.length === 0) {
-      alert('Выбранная аудитория пуста.');
+      if (!skipConfirm) alert('Выбранная аудитория пуста.');
       return;
     }
 
-    const confirmText = `Внимание! Вы собираетесь отправить email рассылку "${currentTemplate.name}" для ${audience.length} адресатов.\n\nРежим сервера: ${serverConfig.provider.toUpperCase()}\n\nНачать отправку?`;
-    if (!confirm(confirmText)) return;
+    if (remainingAudience.length === 0) {
+      if (!skipConfirm) alert('Все получатели из выбранного сегмента уже получили этот шаблон! При необходимости нажмите «Сбросить прогресс».');
+      return;
+    }
 
+    if (batchSizeNow <= 0) {
+      if (!skipConfirm) {
+        alert(`Дневной лимит (${limit} писем/день) на сегодня уже исчерпан (${effectiveDailySent}/${limit}). Продолжить можно завтра после 00:00 — система запомнила всех, кому письмо уже отправлено.`);
+      }
+      return;
+    }
+
+    const batch = remainingAudience.slice(0, batchSizeNow);
+
+    if (!skipConfirm) {
+      const limitNote = limit > 0
+        ? `Лимит на сегодня: до ${limit} писем (доступно сейчас: ${batch.length}).\nУже отправлено ранее: ${audience.length - remainingAudience.length} из ${audience.length}.\nОстанется на следующие дни: ${remainingAudience.length - batch.length}.`
+        : `Будет отправлено всем оставшимся (${batch.length} адресатов).`;
+      const confirmText = `Запуск рассылки "${currentTemplate.name}"\n\n${limitNote}\nРежим сервера: ${serverConfig.provider.toUpperCase()}\n\nНачать отправку?`;
+      if (!confirm(confirmText)) return;
+    }
+
+    const tplId = currentTemplate.id || 'default';
+    const today = getTodayDateStr();
     setIsMassSending(true);
     cancelSendRef.current = false;
-    setMassSendLogs([`[${new Date().toLocaleTimeString()}] Старт рассылки по ${audience.length} адресам...`]);
-    setMassSendProgress({ current: 0, total: audience.length, sent: 0, failed: 0, percent: 0 });
+    setMassSendLogs(prev => [
+      `[${new Date().toLocaleTimeString()}] 🚀 Старт порции: ${batch.length} писем (оставалось ${remainingAudience.length} из ${audience.length})...`,
+      ...prev.slice(0, 40)
+    ]);
+    setMassSendProgress({ current: 0, total: batch.length, sent: 0, failed: 0, percent: 0 });
 
     let sent = 0;
     let failed = 0;
+    let quotaHit = false;
+    const throttleMs = serverConfig.provider === 'resend' ? 550 : 80;
 
-    for (let i = 0; i < audience.length; i++) {
+    for (let i = 0; i < batch.length; i++) {
       if (cancelSendRef.current) {
-        setMassSendLogs(prev => [`[${new Date().toLocaleTimeString()}] 🛑 Рассылка остановлена администратором.`, ...prev.slice(0, 50)]);
+        setMassSendLogs(prev => [`[${new Date().toLocaleTimeString()}] 🛑 Рассылка остановлена администратором (прогресс сохранён).`, ...prev.slice(0, 50)]);
         break;
       }
 
-      const contact = audience[i];
+      const contact = batch[i];
+      const cleanEmail = (contact.email || '').trim().toLowerCase();
       const personName = contact.name || contact.fullName || 'Участник забега';
       const html = buildEmailHtml(currentTemplate, personName);
       const subject = currentTemplate.subject
@@ -401,13 +517,44 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
         const isOk = resData.success && (resData.sentCount === undefined || resData.sentCount > 0);
         if (isOk) {
           sent++;
-          if (i % 10 === 0 || i === audience.length - 1) {
+          persistMailingState(prev => {
+            const baseDaily = prev.dailyDate === today ? prev.dailySentCount : 0;
+            const prevList = prev.sentByTemplate[tplId] || [];
+            const nextList = prevList.includes(cleanEmail) ? prevList : [...prevList, cleanEmail];
+            return {
+              ...prev,
+              dailyDate: today,
+              dailySentCount: baseDaily + 1,
+              sentByTemplate: {
+                ...prev.sentByTemplate,
+                [tplId]: nextList
+              }
+            };
+          });
+          if (i % 10 === 0 || i === batch.length - 1) {
             setMassSendLogs(prev => [`✅ Доставлено: ${contact.email} (${personName})`, ...prev.slice(0, 50)]);
           }
         } else {
           failed++;
           const errMsg = resData.error || resData.message || resData.errors?.[0]?.error || 'Сервер отклонил письмо';
           setMassSendLogs(prev => [`❌ Ошибка [${contact.email}]: ${errMsg}`, ...prev.slice(0, 50)]);
+
+          const lowerErr = String(errMsg).toLowerCase();
+          if (lowerErr.includes('daily') || lowerErr.includes('quota')) {
+            quotaHit = true;
+            if (limit > 0) {
+              persistMailingState(prev => ({
+                ...prev,
+                dailyDate: today,
+                dailySentCount: Math.max(prev.dailyDate === today ? prev.dailySentCount : 0, limit)
+              }));
+            }
+            setMassSendLogs(prev => [
+              `[${new Date().toLocaleTimeString()}] ⚠️ Достигнут дневной лимит Resend! Остановка на сегодня — все ${sent} отправленных писем сохранены, продолжение с адреса #${i + 1} завтра.`,
+              ...prev.slice(0, 50)
+            ]);
+            break;
+          }
         }
       } catch (err: any) {
         failed++;
@@ -415,15 +562,46 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
       }
 
       const current = i + 1;
-      const percent = Math.round((current / audience.length) * 100);
-      setMassSendProgress({ current, total: audience.length, sent, failed, percent });
+      const percent = Math.round((current / batch.length) * 100);
+      setMassSendProgress({ current, total: batch.length, sent, failed, percent });
 
-      // Small throttling delay to avoid API rate limits (50ms)
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, throttleMs));
     }
 
     setIsMassSending(false);
-    setMassSendLogs(prev => [`[${new Date().toLocaleTimeString()}] 🎉 Рассылка завершена! Успешно: ${sent}, Ошибок: ${failed}`, ...prev.slice(0, 50)]);
+    setMassSendLogs(prev => [
+      `[${new Date().toLocaleTimeString()}] 🎉 Порция завершена! Отправлено: ${sent}, Ошибок: ${failed}${quotaHit ? ' (лимит на сегодня исчерпан)' : ''}`,
+      ...prev.slice(0, 50)
+    ]);
+  };
+
+  // Auto-resume next daily batch after midnight if tab remains open
+  useEffect(() => {
+    if (!mailingState.autoDailyEnabled || isMassSending) return;
+    const timer = setInterval(() => {
+      const today = getTodayDateStr();
+      if (mailingState.dailyDate !== today && campaignStats.remainingAudience.length > 0) {
+        persistMailingState(prev => ({
+          ...prev,
+          dailyDate: today,
+          dailySentCount: 0
+        }));
+        handleStartMassMailing(true);
+      }
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [mailingState.autoDailyEnabled, mailingState.dailyDate, isMassSending, campaignStats.remainingAudience.length]);
+
+  const handleResetCampaignProgress = () => {
+    if (!currentTemplate) return;
+    if (!confirm(`Сбросить историю отправок для шаблона «${currentTemplate.name}»?\n\nПосле сброса рассылка начнётся заново по всей базе.`)) return;
+    const tplId = currentTemplate.id || 'default';
+    persistMailingState(prev => {
+      const nextMap = { ...prev.sentByTemplate };
+      delete nextMap[tplId];
+      return { ...prev, sentByTemplate: nextMap };
+    });
+    setMassSendLogs(prev => [`[${new Date().toLocaleTimeString()}] 🔄 Прогресс шаблона «${currentTemplate.name}» сброшен.`, ...prev.slice(0, 40)]);
   };
 
   const handleStopMassMailing = () => {
@@ -1514,13 +1692,115 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
                 </div>
               </div>
 
+              {/* Daily Limit & Batch Queue Progress */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    Лимит и очередь рассылки по дням
+                  </span>
+                  {campaignStats.alreadySentCount > 0 && !isMassSending && (
+                    <button
+                      type="button"
+                      onClick={handleResetCampaignProgress}
+                      className="text-[11px] text-slate-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer"
+                      title="Сбросить список уже получивших этот шаблон"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Сбросить прогресс
+                    </button>
+                  )}
+                </div>
+
+                {/* Daily Limit Selector */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { val: 100, label: '100 / день' },
+                    { val: 200, label: '200 / день' },
+                    { val: 500, label: '500 / день' },
+                    { val: 0, label: 'Без лимита' }
+                  ].map(opt => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      disabled={isMassSending}
+                      onClick={() => persistMailingState(prev => ({ ...prev, dailyLimit: opt.val }))}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        mailingState.dailyLimit === opt.val
+                          ? 'bg-rose-600 text-white shadow-sm'
+                          : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Campaign Stats Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                    <div className="text-slate-400">Уже отправлено</div>
+                    <div className="text-sm font-black font-mono text-emerald-400">
+                      {campaignStats.alreadySentCount.toLocaleString('ru-RU')}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                    <div className="text-slate-400">Осталось</div>
+                    <div className="text-sm font-black font-mono text-amber-300">
+                      {campaignStats.remainingAudience.length.toLocaleString('ru-RU')}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                    <div className="text-slate-400">Сегодня</div>
+                    <div className="text-sm font-black font-mono text-white">
+                      {campaignStats.effectiveDailySent}{campaignStats.limit > 0 ? ` / ${campaignStats.limit}` : ''}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                    <div className="text-slate-400">Дней до финиша</div>
+                    <div className="text-sm font-black font-mono text-slate-200">
+                      {campaignStats.remainingAudience.length === 0 ? '0 ✓' : campaignStats.limit > 0 ? `~${campaignStats.estimatedDaysLeft} дн.` : '1'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Overall Campaign Progress Bar */}
+                {campaignStats.audience.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Общий прогресс шаблона «{currentTemplate?.name}»</span>
+                      <span className="font-mono font-bold text-emerald-400">{campaignStats.overallPercent}%</span>
+                    </div>
+                    <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="bg-emerald-500 h-full transition-all duration-300"
+                        style={{ width: `${campaignStats.overallPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto-continue every day toggle */}
+                <label className="flex items-start gap-2 pt-1 cursor-pointer text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={mailingState.autoDailyEnabled}
+                    onChange={e => persistMailingState(prev => ({ ...prev, autoDailyEnabled: e.target.checked }))}
+                    className="mt-0.5 rounded accent-rose-600"
+                  />
+                  <span>
+                    Автоматически отправлять следующую порцию после 00:00 (пока открыта эта вкладка браузера)
+                  </span>
+                </label>
+              </div>
+
               {/* Progress bar (when active) */}
               {isMassSending && (
                 <div className="p-4 rounded-xl bg-slate-950 border border-rose-500/30 space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-white flex items-center gap-1.5">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                      Идет рассылка: {massSendProgress.current} из {massSendProgress.total}
+                      Идет рассылка порции: {massSendProgress.current} из {massSendProgress.total}
                     </span>
                     <span className="font-mono text-rose-400 font-bold">{massSendProgress.percent}%</span>
                   </div>
@@ -1542,17 +1822,22 @@ export const NewsletterManager: React.FC<NewsletterManagerProps> = ({ onBanConta
                 {!isMassSending ? (
                   <button
                     type="button"
-                    onClick={handleStartMassMailing}
-                    className="flex-1 py-3 rounded-xl font-bold bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white shadow-xl shadow-rose-600/30 transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2"
+                    disabled={campaignStats.batchSizeNow === 0}
+                    onClick={() => handleStartMassMailing(false)}
+                    className="flex-1 py-3 rounded-xl font-bold bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white shadow-xl shadow-rose-600/30 transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Send className="w-4 h-4" />
-                    Запустить массовую рассылку
+                    {campaignStats.remainingAudience.length === 0
+                      ? `Все ${campaignStats.audience.length.toLocaleString('ru-RU')} писем уже отправлены`
+                      : campaignStats.batchSizeNow === 0
+                      ? `Лимит на сегодня исчерпан (${campaignStats.effectiveDailySent}/${campaignStats.limit}) — продолжить завтра`
+                      : `Отправить следующую порцию (${campaignStats.batchSizeNow} писем)`}
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={handleStopMassMailing}
-                    className="flex-1 py-3 rounded-xl font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-xl shadow-amber-600/30 transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2"
+                    className="flex-1 py-3 rounded-xl font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-xl shadow-amber-600/30 transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
                   >
                     🛑 Остановить рассылку
                   </button>
