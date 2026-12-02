@@ -61,10 +61,12 @@ export function App() {
     const authStatus = sessionStorage.getItem('marathon_admin_authenticated') === 'true';
     setIsAdminAuthenticated(authStatus);
 
-    // Check secret hash route for Admin access
+    // Check secret hash route (or password reset token) for Admin access
     const checkHashRoute = () => {
       const hash = window.location.hash;
-      if (marathonStorage.isAdminHashMatch(hash)) {
+      const params = new URLSearchParams(window.location.search);
+      const resetToken = params.get('reset_token') || (hash.includes('reset_token=') ? new URLSearchParams(hash.split('?')[1] || '').get('reset_token') : null);
+      if (marathonStorage.isAdminHashMatch(hash) || (resetToken && marathonStorage.validateAdminRecoveryToken(resetToken))) {
         setIsAdminView(true);
       }
     };

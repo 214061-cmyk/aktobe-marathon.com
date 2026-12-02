@@ -16,6 +16,7 @@ const STORAGE_KEY_BLACKLIST = 'qazaq_run_blacklist_v1';
 const STORAGE_KEY_ADMIN_AUTH = 'qazaq_run_admin_auth_v1';
 
 export const DEFAULT_ADMIN_SECRET_HASH = 'aqtobe-org-panel-7492';
+export const ADMIN_RECOVERY_EMAIL = '214061@gmail.com';
 const DEFAULT_ADMIN_AUTH: AdminAuthConfig = {
   username: 'admin',
   password: 'admin2026',
@@ -1520,12 +1521,79 @@ class MarathonStorage {
 
   public isAdminHashMatch(rawHash: string): boolean {
     this.reloadAdminAuthFromLocal();
-    const cleaned = rawHash.trim().toLowerCase().replace(/^#+/, '');
+    const baseHash = rawHash.split('?')[0] || '';
+    const cleaned = baseHash.trim().toLowerCase().replace(/^#+/, '');
     if (!cleaned) return false;
     return (
       cleaned === this.adminAuth.secretHash.trim().toLowerCase() ||
       cleaned === DEFAULT_ADMIN_SECRET_HASH
     );
+  }
+
+  public createAdminRecoveryToken(): { token: string; expiresAt: string; secretHash: string; username: string } {
+    this.reloadAdminAuthFromLocal();
+    const bytes = new Uint8Array(24);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+    this.adminAuth = {
+      ...this.adminAuth,
+      recoveryToken: token,
+      recoveryExpiresAt: expiresAt,
+      updatedAt: new Date().toISOString()
+    };
+
+    this.persist();
+    this.syncBlacklistToCloud();
+
+    return {
+      token,
+      expiresAt,
+      secretHash: this.adminAuth.secretHash || DEFAULT_ADMIN_SECRET_HASH,
+      username: this.adminAuth.username || 'admin'
+    };
+  }
+
+  public validateAdminRecoveryToken(token: string): boolean {
+    this.reloadAdminAuthFromLocal();
+    const clean = (token || '').trim();
+    if (!clean || !this.adminAuth.recoveryToken || !this.adminAuth.recoveryExpiresAt) {
+      return false;
+    }
+    if (clean !== this.adminAuth.recoveryToken) {
+      return false;
+    }
+    const expTime = new Date(this.adminAuth.recoveryExpiresAt).getTime();
+    return !isNaN(expTime) && expTime > Date.now();
+  }
+
+  public completeAdminPasswordReset(
+    token: string,
+    newPassword: string
+  ): { success: boolean; username?: string; error?: string } {
+    if (!this.validateAdminRecoveryToken(token)) {
+      return { success: false, error: 'Ссылка восстановления недействительна или срок её действия (30 мин) истёк.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'Новый пароль должен содержать минимум 6 символов.' };
+    }
+
+    this.adminAuth = {
+      ...this.adminAuth,
+      password: newPassword,
+      recoveryToken: undefined,
+      recoveryExpiresAt: undefined,
+      updatedAt: new Date().toISOString()
+    };
+
+    this.persist();
+    this.syncBlacklistToCloud();
+    return { success: true, username: this.adminAuth.username };
   }
 }
 

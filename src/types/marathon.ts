@@ -276,5 +276,7 @@ export interface AdminAuthConfig {
   username: string;
   password: string;
   secretHash: string; // e.g. 'aqtobe-org-panel-7492'
+  recoveryToken?: string;
+  recoveryExpiresAt?: string;
   updatedAt?: string;
 }

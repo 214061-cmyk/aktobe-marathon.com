@@ -130,6 +130,133 @@ export default async function handler(req, res) {
     }
 
     // ========================================================
+    // ACTION: ADMIN PASSWORD RECOVERY (STRICT SINGLE EMAIL ONLY)
+    // ========================================================
+    if (action === 'admin_recovery') {
+      const ADMIN_RECOVERY_EMAIL = '214061@gmail.com';
+      const requestedEmail = String(body.requestedEmail || '').trim().toLowerCase();
+      if (requestedEmail !== ADMIN_RECOVERY_EMAIL) {
+        return res.status(200).json({
+          success: false,
+          error: 'Доступ запрещён: восстановление возможно только для единственной доверенной почты администратора.'
+        });
+      }
+
+      const resetUrl = String(body.resetUrl || '').trim();
+      if (!resetUrl) {
+        return res.status(200).json({ success: false, error: 'Не сформирована ссылка сброса пароля.' });
+      }
+
+      const adminLogin = String(body.username || 'admin').trim();
+      const fromName = config?.fromName || 'Aqtobe International Marathon';
+      const fromEmail = config?.fromEmail || config?.smtpUser || 'info@aktobe-marathon.kz';
+      const subject = 'Восстановление пароля администратора • Aqtobe International Marathon';
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
+          <div style="background: linear-gradient(90deg, #dc2626, #e11d48); padding: 20px 24px; color: #ffffff;">
+            <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; opacity: 0.9;">Служебный доступ оргкомитета</div>
+            <h2 style="margin: 6px 0 0; font-size: 20px; font-weight: 800;">Восстановление пароля</h2>
+          </div>
+          <div style="padding: 24px; color: #1e293b; font-size: 14px; line-height: 1.6;">
+            <p style="margin-top: 0;">Был запрошен сброс пароля для панели управления <strong>Aqtobe International Marathon</strong>.</p>
+            <p style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; font-size: 13px;">
+              <strong>Ваш логин администратора:</strong> <code style="color: #dc2626; font-weight: 700;">${adminLogin}</code>
+            </p>
+            <p>Нажмите кнопку ниже, чтобы задать новый пароль (ссылка действует <strong>30 минут</strong>):</p>
+            <div style="text-align: center; margin: 24px 0;">
+              <a href="${resetUrl}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 14px; padding: 13px 26px; border-radius: 12px;">
+                Сбросить пароль администратора
+              </a>
+            </div>
+            <p style="font-size: 12px; color: #64748b; word-break: break-all;">
+              Если кнопка не открывается, скопируйте ссылку в браузер:<br/>
+              <a href="${resetUrl}" style="color: #dc2626;">${resetUrl}</a>
+            </p>
+            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
+            <p style="font-size: 11px; color: #94a3b8; margin-bottom: 0;">
+              Если вы не запрашивали восстановление, просто проигнорируйте это письмо.
+            </p>
+          </div>
+        </div>
+      `;
+      const text = `Восстановление пароля администратора Aqtobe International Marathon.\nЛогин: ${adminLogin}\nСсылка для сброса (действует 30 мин): ${resetUrl}`;
+
+      const resendKey = config?.resendApiKey || process.env.RESEND_API_KEY;
+      const smtpHost = (config?.smtpHost || process.env.SMTP_HOST || '').trim();
+      const smtpUser = (config?.smtpUser || process.env.SMTP_USER || '').trim();
+      const smtpPass = (config?.smtpPass || config?.smtpPassword || process.env.SMTP_PASS || '').trim();
+
+      const useResend = (provider === 'resend' && Boolean(resendKey)) || (provider === 'demo' && Boolean(resendKey));
+      const useSmtp = (provider === 'smtp' && Boolean(smtpHost && smtpUser && smtpPass)) || (!useResend && Boolean(smtpHost && smtpUser && smtpPass));
+
+      if (useResend) {
+        try {
+          const resp = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${resendKey}`
+            },
+            body: JSON.stringify({
+              from: `"${fromName}" <${fromEmail}>`,
+              to: [ADMIN_RECOVERY_EMAIL],
+              subject,
+              html,
+              text
+            })
+          });
+          if (!resp.ok) {
+            const errData = await resp.json().catch(() => ({}));
+            return res.status(200).json({
+              success: false,
+              error: `Ошибка отправки Resend: ${errData.message || resp.statusText}`
+            });
+          }
+          return res.status(200).json({ success: true, provider: 'resend' });
+        } catch (err) {
+          return res.status(200).json({ success: false, error: `Ошибка сети Resend: ${err.message}` });
+        }
+      }
+
+      if (useSmtp) {
+        const port = Number(config?.smtpPort || process.env.SMTP_PORT || 465);
+        const secure = config?.smtpSecure ?? (port === 465);
+        const userDomain = smtpUser.includes('@') ? smtpUser.split('@')[1].trim().toLowerCase() : '';
+        const fromDomain = fromEmail.includes('@') ? fromEmail.split('@')[1].trim().toLowerCase() : '';
+        const effectiveFrom = (smtpUser.includes('@') && userDomain && fromDomain !== userDomain) ? smtpUser : fromEmail;
+        try {
+          const transporter = nodemailer.createTransport({
+            host: smtpHost,
+            port,
+            secure,
+            auth: { user: smtpUser, pass: smtpPass },
+            tls: { rejectUnauthorized: false },
+            connectionTimeout: 12000,
+            greetingTimeout: 12000,
+            socketTimeout: 18000
+          });
+          await transporter.sendMail({
+            from: `"${fromName}" <${effectiveFrom}>`,
+            to: ADMIN_RECOVERY_EMAIL,
+            replyTo: `"${fromName}" <${fromEmail}>`,
+            envelope: { from: effectiveFrom, to: ADMIN_RECOVERY_EMAIL },
+            subject,
+            html,
+            text
+          });
+          return res.status(200).json({ success: true, provider: 'smtp' });
+        } catch (err) {
+          return res.status(200).json({ success: false, error: `Ошибка отправки SMTP: ${err.message}` });
+        }
+      }
+
+      return res.status(200).json({
+        success: false,
+        error: 'Почтовый сервер для отправки ссылки не настроен (укажите Resend API Key или SMTP в настройках рассылки или переменных окружения).'
+      });
+    }
+
+    // ========================================================
     // ACTION: SEND EMAIL(S)
     // ========================================================
     let recipients = body.recipients;
