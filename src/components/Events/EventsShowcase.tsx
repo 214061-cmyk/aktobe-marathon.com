@@ -52,11 +52,16 @@ export const EventsShowcase: React.FC<EventsShowcaseProps> = ({
           const totalRegistered = ev.distances.reduce((sum, d) => sum + (d.registeredCount || 0), 0);
           const totalSlots = ev.totalSlots || 4500;
           const percent = Math.min(100, Math.round((totalRegistered / totalSlots) * 100));
+          const allDistancesSoldOut =
+            ev.distances.length > 0 && ev.distances.every(d => (d.registeredCount || 0) >= d.slots);
+          const isEffectivelySoldOut =
+            ev.status === 'sold_out' ||
+            (ev.status === 'registration_open' && (allDistancesSoldOut || totalRegistered >= totalSlots));
 
           const statusBadge = 
+            isEffectivelySoldOut ? { label: 'Все слоты проданы', bg: 'bg-slate-700 text-white font-bold' } :
             ev.status === 'registration_open' ? { label: 'Регистрация открыта', bg: 'bg-red-600 text-white font-black' } :
             ev.status === 'coming_soon' ? { label: 'Скоро открытие', bg: 'bg-amber-500 text-white font-bold' } :
-            ev.status === 'sold_out' ? { label: 'Все слоты проданы', bg: 'bg-slate-700 text-white font-bold' } :
             { label: 'Завершен', bg: 'bg-slate-200 text-slate-600 font-medium' };
 
           return (
@@ -178,17 +183,27 @@ export const EventsShowcase: React.FC<EventsShowcaseProps> = ({
                   </button>
 
                   {ev.status === 'registration_open' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectEvent(ev.id);
-                        onOpenRegistration(ev.id);
-                      }}
-                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-black text-xs uppercase tracking-wider transition-all flex items-center gap-1 shadow-md shadow-red-600/20 cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 fill-white" />
-                      Участвовать
-                    </button>
+                    isEffectivelySoldOut ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="px-4 py-2.5 rounded-xl bg-slate-200 text-slate-500 font-black text-xs uppercase tracking-wider flex items-center gap-1 cursor-not-allowed"
+                      >
+                        Слоты проданы
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectEvent(ev.id);
+                          onOpenRegistration(ev.id);
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-black text-xs uppercase tracking-wider transition-all flex items-center gap-1 shadow-md shadow-red-600/20 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 fill-white" />
+                        Участвовать
+                      </button>
+                    )
                   )}
                 </div>
               </div>

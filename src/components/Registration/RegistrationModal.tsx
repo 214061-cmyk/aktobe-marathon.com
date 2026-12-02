@@ -26,10 +26,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   initialDistanceId,
   onRegistrationSuccess
 }) => {
+  const firstAvailableDistanceId =
+    event.distances.find(d => (d.registeredCount || 0) < d.slots)?.id || event.distances[0]?.id || '';
   const [currentStep, setCurrentStep] = useState<number>(1);
-  const [selectedDistanceId, setSelectedDistanceId] = useState<string>(
-    initialDistanceId || event.distances[0]?.id || ''
-  );
+  const [selectedDistanceId, setSelectedDistanceId] = useState<string>(() => {
+    if (initialDistanceId) {
+      const initDist = event.distances.find(d => d.id === initialDistanceId);
+      if (initDist && (initDist.registeredCount || 0) < initDist.slots) {
+        return initDist.id;
+      }
+    }
+    return firstAvailableDistanceId;
+  });
   const [cluster, setCluster] = useState<string>('Кластер B (Целевой темп 4:30 - 5:15 мин/км)');
 
   // Form Fields
@@ -69,8 +77,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
   if (!isOpen) return null;
 
-  // STRICT CHECK: Disallow registration if event status is NOT registration_open
-  if (event.status !== 'registration_open') {
+  const allDistancesSoldOut =
+    event.distances.length > 0 && event.distances.every(d => (d.registeredCount || 0) >= d.slots);
+
+  // STRICT CHECK: Disallow registration if event status is NOT registration_open or all slots are sold out
+  if (event.status !== 'registration_open' || allDistancesSoldOut) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
         <div className="relative w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 text-center shadow-2xl border border-slate-200">
@@ -93,7 +104,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             {event.status === 'coming_soon' && (
               <>Регистрация на мероприятие <b>«{event.title}»</b> еще не открыта оргкомитетом. Следите за анонсами в календаре забегов.</>
             )}
-            {event.status === 'sold_out' && (
+            {(event.status === 'sold_out' || (event.status === 'registration_open' && allDistancesSoldOut)) && (
               <>Все стартовые слоты на забег <b>«{event.title}»</b> полностью выкуплены. Регистрация завершена.</>
             )}
             {event.status === 'completed' && (
@@ -113,6 +124,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   }
 
   const selectedDistance = event.distances.find(d => d.id === selectedDistanceId) || event.distances[0];
+  const isSelectedDistanceSoldOut = !selectedDistance || (selectedDistance.registeredCount || 0) >= selectedDistance.slots;
 
   // Options configuration from event (organizer controlled)
   const optionsConfig = event.optionsConfig || {
@@ -194,6 +206,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   };
 
   const handleNext = () => {
+    if (currentStep === 1 && isSelectedDistanceSoldOut) {
+      return;
+    }
+
     if (currentStep === 2) {
       setStep2Submitted(true);
       if (!isStep2Valid) {
@@ -230,6 +246,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   };
 
   const handleFinishPayment = () => {
+    const latestEvent = marathonStorage.getEventById(event.id) || event;
+    const latestDist = latestEvent.distances.find(d => d.id === selectedDistance.id) || selectedDistance;
+    if ((latestDist.registeredCount || 0) >= latestDist.slots) {
+      alert(`К сожалению, все слоты на дистанцию ${latestDist.name} уже распроданы.`);
+      setCurrentStep(1);
+      return;
+    }
+
     // Additional security guard against race condition or bypassing
     const blCheck = marathonStorage.checkBlacklist({
       email,
@@ -361,16 +385,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               
               <div className="grid grid-cols-1 gap-3">
                 {event.distances.map(d => {
-                  const isSelected = d.id === selectedDistanceId;
-                  const slotsLeft = d.slots - (d.registeredCount || 0);
+                  const isSoldOut = (d.registeredCount || 0) >= d.slots;
+                  const isSelected = d.id === selectedDistanceId && !isSoldOut;
+                  const slotsLeft = Math.max(0, d.slots - (d.registeredCount || 0));
                   return (
                     <div
                       key={d.id}
-                      onClick={() => setSelectedDistanceId(d.id)}
-                      className={`p-4 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between ${
-                        isSelected
-                          ? 'border-red-600 bg-red-50/40 shadow-xs'
-                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50'
+                      onClick={() => {
+                        if (!isSoldOut) setSelectedDistanceId(d.id);
+                      }}
+                      className={`p-4 rounded-2xl border-2 transition-all flex items-center justify-between ${
+                        isSoldOut
+                          ? 'border-slate-200 bg-slate-100/80 opacity-60 cursor-not-allowed'
+                          : isSelected
+                          ? 'border-red-600 bg-red-50/40 shadow-xs cursor-pointer'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50 cursor-pointer'
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -1244,7 +1273,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             {currentStep < 5 ? (
               <button
                 type="button"
-                disabled={currentStep === 2 && isUnderAge}
+                disabled={(currentStep === 1 && isSelectedDistanceSoldOut) || (currentStep === 2 && isUnderAge)}
                 onClick={handleNext}
                 className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-red-600/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >

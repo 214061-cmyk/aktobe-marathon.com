@@ -544,6 +544,16 @@ class MarathonStorage {
     const event = this.getEventById(data.eventId);
     const distance = event?.distances.find(d => d.id === data.distanceId);
 
+    if (event && distance) {
+      const currentRegistered = this.participants.filter(
+        p => p.eventId === data.eventId && p.distanceId === data.distanceId
+      ).length;
+      const effectiveRegistered = Math.max(currentRegistered, distance.registeredCount || 0);
+      if (effectiveRegistered >= distance.slots) {
+        throw new Error(`Слоты на дистанцию ${distance.name} (${distance.slots}) полностью исчерпаны.`);
+      }
+    }
+
     const bibTaken = Boolean(
       data.bibNumber &&
       this.participants.some(
