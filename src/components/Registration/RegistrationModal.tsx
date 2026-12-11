@@ -46,7 +46,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [birthDate, setBirthDate] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState('+7');
   const [city, setCity] = useState('Актобе');
   const [club, setClub] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
@@ -156,7 +156,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const isEmailValid = emailRegex.test(email.trim());
   const digitsOnly = phone.replace(/\D/g, '');
-  const isPhoneValid = digitsOnly.length >= 10;
+  const isPhoneValid = digitsOnly.length >= 11;
   const isStep2Valid = isFirstNameValid && isLastNameValid && isBirthDateValid && isEmailValid && isPhoneValid;
 
   // Price Calculation respecting organizer configuration & Promo Code
@@ -690,10 +690,27 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   <input
                     type="tel"
                     required
-                    placeholder="+7 (705) 123-45-67"
+                    placeholder="+77051234567"
                     value={phone}
                     onChange={(e) => {
-                      setPhone(e.target.value);
+                      const raw = e.target.value;
+                      let localDigits = '';
+                      if (raw.startsWith('+7')) {
+                        const restDigits = raw.slice(2).replace(/\D/g, '');
+                        if (restDigits.length === 11 && (restDigits.startsWith('7') || restDigits.startsWith('8'))) {
+                          localDigits = restDigits.slice(1, 11);
+                        } else {
+                          localDigits = restDigits.slice(0, 10);
+                        }
+                      } else {
+                        const allDigits = raw.replace(/\D/g, '');
+                        if (allDigits.length === 11 && (allDigits.startsWith('7') || allDigits.startsWith('8'))) {
+                          localDigits = allDigits.slice(1, 11);
+                        } else {
+                          localDigits = allDigits.slice(0, 10);
+                        }
+                      }
+                      setPhone(`+7${localDigits}`);
                       if (blacklistError) setBlacklistError(null);
                     }}
                     className={`w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none font-medium border ${
@@ -704,7 +721,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   />
                   {step2Submitted && !isPhoneValid && (
                     <span className="text-[10px] text-red-600 font-bold mt-1 block">
-                      Укажите телефон с кодом оператора (минимум 10 цифр)
+                      Укажите 10 цифр номера после +7 (например, +77051234567)
                     </span>
                   )}
                 </div>
