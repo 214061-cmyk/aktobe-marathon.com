@@ -181,44 +181,51 @@ export default async function handler(req, res) {
       `;
       const text = `Восстановление пароля администратора Aqtobe International Marathon.\nЛогин: ${adminLogin}\nСсылка для сброса (действует 30 мин): ${resetUrl}`;
 
-      const resendKey = config?.resendApiKey || process.env.RESEND_API_KEY;
+      const rawClientKey = typeof config?.resendApiKey === 'string' ? config.resendApiKey.trim() : '';
+      const clientResendKey = rawClientKey && !rawClientKey.includes('•') ? rawClientKey : '';
+      const envResendKey = typeof process.env.RESEND_API_KEY === 'string' ? process.env.RESEND_API_KEY.trim() : '';
+      const resendCandidates = Array.from(new Set([clientResendKey, envResendKey].filter(Boolean)));
+
       const smtpHost = (config?.smtpHost || process.env.SMTP_HOST || '').trim();
       const smtpUser = (config?.smtpUser || process.env.SMTP_USER || '').trim();
       const smtpPass = (config?.smtpPass || config?.smtpPassword || process.env.SMTP_PASS || '').trim();
 
-      const useResend = (provider === 'resend' && Boolean(resendKey)) || (provider === 'demo' && Boolean(resendKey));
-      const useSmtp = (provider === 'smtp' && Boolean(smtpHost && smtpUser && smtpPass)) || (!useResend && Boolean(smtpHost && smtpUser && smtpPass));
+      const hasSmtp = Boolean(smtpHost && smtpUser && smtpPass);
+      const preferResend = (provider === 'resend' || provider === 'demo' || !hasSmtp) && resendCandidates.length > 0;
 
-      if (useResend) {
-        try {
-          const resp = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${resendKey}`
-            },
-            body: JSON.stringify({
-              from: `"${fromName}" <${fromEmail}>`,
-              to: [ADMIN_RECOVERY_EMAIL],
-              subject,
-              html,
-              text
-            })
-          });
-          if (!resp.ok) {
-            const errData = await resp.json().catch(() => ({}));
-            return res.status(200).json({
-              success: false,
-              error: `Ошибка отправки Resend: ${errData.message || resp.statusText}`
+      let lastResendError = '';
+      if (preferResend || resendCandidates.length > 0) {
+        for (const key of resendCandidates) {
+          try {
+            const resp = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${key}`
+              },
+              body: JSON.stringify({
+                from: `"${fromName}" <${fromEmail}>`,
+                to: [ADMIN_RECOVERY_EMAIL],
+                subject,
+                html,
+                text
+              })
             });
+            if (resp.ok) {
+              return res.status(200).json({ success: true, provider: 'resend' });
+            }
+            const errData = await resp.json().catch(() => ({}));
+            lastResendError = `Ошибка отправки Resend: ${errData.message || resp.statusText}`;
+          } catch (err) {
+            lastResendError = `Ошибка сети Resend: ${err.message}`;
           }
-          return res.status(200).json({ success: true, provider: 'resend' });
-        } catch (err) {
-          return res.status(200).json({ success: false, error: `Ошибка сети Resend: ${err.message}` });
+        }
+        if (!hasSmtp && lastResendError) {
+          return res.status(200).json({ success: false, error: lastResendError });
         }
       }
 
-      if (useSmtp) {
+      if (hasSmtp) {
         const port = Number(config?.smtpPort || process.env.SMTP_PORT || 465);
         const secure = config?.smtpSecure ?? (port === 465);
         const userDomain = smtpUser.includes('@') ? smtpUser.split('@')[1].trim().toLowerCase() : '';

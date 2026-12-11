@@ -79,7 +79,13 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
         sessionStorage.setItem('marathon_admin_authenticated', 'true');
         onLoginSuccess();
       } else {
-        setError('Неверный логин или пароль администратора');
+        const cleanedUser = username.trim().toLowerCase().replace(/^#+/, '');
+        const currentHash = marathonStorage.getAdminAuth().secretHash.trim().toLowerCase();
+        if (cleanedUser === currentHash || cleanedUser === 'aqtobe-org-panel-7492') {
+          setError('Вы ввели секретный хеш URL вместо логина. По умолчанию логин администратора: admin');
+        } else {
+          setError('Неверный логин или пароль администратора');
+        }
         setIsLoading(false);
       }
     }, 400);
@@ -242,9 +248,11 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                 <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
+                  name="username"
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Введите логин"
+                  placeholder="Например: admin"
                   className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 focus:border-red-600 focus:ring-2 focus:ring-red-100 outline-none text-sm font-medium transition-all text-slate-900 placeholder:text-slate-400"
                   autoFocus
                 />
@@ -272,6 +280,8 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                 <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="password"
+                  name="password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
