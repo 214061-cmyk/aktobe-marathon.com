@@ -50,6 +50,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [city, setCity] = useState('Актобе');
   const [club, setClub] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [step2Submitted, setStep2Submitted] = useState(false);
   const [assignedBib, setAssignedBib] = useState<string>('');
 
@@ -157,7 +158,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const isEmailValid = emailRegex.test(email.trim());
   const digitsOnly = phone.replace(/\D/g, '');
   const isPhoneValid = digitsOnly.length >= 11;
-  const isStep2Valid = isFirstNameValid && isLastNameValid && isBirthDateValid && isEmailValid && isPhoneValid;
+  const isStep2Valid = isFirstNameValid && isLastNameValid && isBirthDateValid && isEmailValid && isPhoneValid && consentAccepted;
 
   // Price Calculation respecting organizer configuration & Promo Code
   const basePrice = selectedDistance?.price || 0;
@@ -245,7 +246,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     setCurrentStep(prev => prev - 1);
   };
 
-  const handleFinishPayment = () => {
+  const handleFinishPayment = async () => {
     const latestEvent = marathonStorage.getEventById(event.id) || event;
     const latestDist = latestEvent.distances.find(d => d.id === selectedDistance.id) || selectedDistance;
     if ((latestDist.registeredCount || 0) >= latestDist.slots) {
@@ -254,61 +255,47 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       return;
     }
 
-    // Additional security guard against race condition or bypassing
-    const blCheck = marathonStorage.checkBlacklist({
-      email,
-      phone,
-      firstName,
-      lastName,
-      birthDate
-    });
-    if (blCheck.blocked) {
-      setBlacklistError(blCheck.reason || 'Регистрация ограничена оргкомитетом');
-      setCurrentStep(2);
-      return;
-    }
-
     setIsProcessing(true);
-
-    setTimeout(() => {
-      const bibToAssign = assignedBib || marathonStorage.getNextBibNumber(event.id, selectedDistance.id);
-
-      // Increment promo usage if used
-      if (appliedPromo) {
-        marathonStorage.usePromoCode(appliedPromo.code);
-      }
-
-      // Register in Storage with calculated age and ageCategory
-      const newRunner = marathonStorage.registerParticipant({
-        eventId: event.id,
-        distanceId: selectedDistance.id,
-        distanceName: selectedDistance.name,
-        bibNumber: bibToAssign,
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        gender,
-        birthDate,
-        age: runnerAge,
-        ageCategory: matchedCategory.name,
-        email: email.trim(),
-        phone: phone.trim(),
-        city: city.trim() || 'Актобе',
-        country: 'Казахстан',
-        club: club.trim() || undefined,
-        wantsTShirt: optionsConfig.enableTShirt ? wantsTShirt : false,
-        tShirtSize: optionsConfig.enableTShirt && wantsTShirt ? tShirtSize : 'NONE',
-        emergencyContact: emergencyContact.trim() || 'Не указан',
-        medalEngraving: optionsConfig.enableMedalEngraving ? medalEngraving : false,
-        pastaParty: optionsConfig.enablePastaParty ? pastaParty : false,
-        charityContribution: optionsConfig.enableCharity ? charityContribution : 0,
-        totalAmount: totalPrice,
-        paymentStatus: 'paid',
-        paymentMethod: isFreeRegistration ? 'promocode' : paymentMethod,
-        promocodeUsed: appliedPromo ? appliedPromo.code : undefined,
-        discountAmount: discountAmount > 0 ? discountAmount : undefined
+    try {
+      const resp = await fetch('/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: event.id,
+          distanceId: selectedDistance.id,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          gender,
+          birthDate,
+          email: email.trim(),
+          phone: phone.trim(),
+          city: city.trim() || 'Актобе',
+          club: club.trim() || undefined,
+          wantsTShirt: optionsConfig.enableTShirt ? wantsTShirt : false,
+          tShirtSize: optionsConfig.enableTShirt && wantsTShirt ? tShirtSize : 'NONE',
+          emergencyContact: emergencyContact.trim() || 'Не указан',
+          medalEngraving: optionsConfig.enableMedalEngraving ? medalEngraving : false,
+          pastaParty: optionsConfig.enablePastaParty ? pastaParty : false,
+          charityContribution: optionsConfig.enableCharity ? charityContribution : 0,
+          paymentMethod: isFreeRegistration ? 'promocode' : paymentMethod,
+          promoCode: appliedPromo ? appliedPromo.code : undefined,
+          consentAccepted
+        })
       });
 
-      setIsProcessing(false);
+      const resData = await resp.json();
+      if (!resp.ok || !resData?.success || !resData?.participant) {
+        if (resp.status === 403) {
+          setBlacklistError(resData?.error || 'Регистрация ограничена оргкомитетом');
+          setCurrentStep(2);
+        } else {
+          alert(resData?.error || 'Не удалось завершить регистрацию. Попробуйте ещё раз.');
+        }
+        return;
+      }
+
+      const newRunner: Participant = resData.participant;
+      marathonStorage.addPublicParticipantFromRegistration(newRunner);
       setRegisteredRunner(newRunner);
       setCurrentStep(6); // Success Step
 
@@ -322,7 +309,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       if (onRegistrationSuccess) {
         onRegistrationSuccess(newRunner);
       }
-    }, 1200);
+    } catch (err: any) {
+      alert(`Ошибка соединения при регистрации: ${err?.message || 'попробуйте ещё раз'}`);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -761,6 +752,44 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   onChange={(e) => setEmergencyContact(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-red-600 font-medium"
                 />
+              </div>
+
+              <div className={`p-3.5 rounded-2xl border ${
+                step2Submitted && !consentAccepted
+                  ? 'border-red-500 bg-red-50/40'
+                  : 'border-slate-200 bg-slate-50'
+              }`}>
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-700 leading-relaxed">
+                  <input
+                    type="checkbox"
+                    checked={consentAccepted}
+                    onChange={(e) => setConsentAccepted(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-500 shrink-0"
+                  />
+                  <span>
+                    Я даю согласие на обработку моих персональных данных в соответствии с Законом РК «О персональных данных и их защите» и принимаю условия{' '}
+                    <a
+                      href="#privacy"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        const doc = marathonStorage.getDocument('privacy');
+                        if (doc?.fileUrl) {
+                          window.open(doc.fileUrl, '_blank', 'noopener,noreferrer');
+                        } else if (doc) {
+                          alert(`${doc.title}${doc.subtitle ? `\n\n${doc.subtitle}` : ''}`);
+                        }
+                      }}
+                      className="text-red-600 font-bold underline hover:text-red-700"
+                    >
+                      Политики конфиденциальности
+                    </a>. *
+                  </span>
+                </label>
+                {step2Submitted && !consentAccepted && (
+                  <span className="text-[10px] text-red-600 font-bold mt-1.5 block">
+                    Необходимо подтвердить согласие на обработку персональных данных
+                  </span>
+                )}
               </div>
             </div>
           )}

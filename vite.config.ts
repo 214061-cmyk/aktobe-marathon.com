@@ -3,46 +3,56 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// Custom dev middleware for local /api/send-email testing
-function emailApiPlugin() {
+// Custom dev middleware for local /api/* testing
+function localApiPlugin() {
+  const routes: Record<string, string> = {
+    '/api/send-email': './api/send-email.js',
+    '/api/public-participants': './api/public-participants.js',
+    '/api/register': './api/register.js',
+    '/api/admin': './api/admin.js',
+  };
+
   return {
-    name: 'email-api-plugin',
+    name: 'local-api-plugin',
     configureServer(server: any) {
-      server.middlewares.use('/api/send-email', async (req: any, res: any) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end(JSON.stringify({ error: 'Method not allowed' }));
-          return;
+      server.middlewares.use(async (req: any, res: any, next: any) => {
+        const pathname = (req.url || '').split('?')[0];
+        const handlerPath = routes[pathname];
+        if (!handlerPath) {
+          return next();
         }
 
         let bodyStr = '';
-        req.on('data', (chunk: any) => { bodyStr += chunk; });
-        req.on('end', async () => {
-          try {
-            const body = bodyStr ? JSON.parse(bodyStr) : {};
-            const handler = (await import('./api/send-email.js')).default;
-            
-            // Mock Vercel response object
-            const mockRes = {
-              statusCode: 200,
-              status(code: number) {
-                this.statusCode = code;
-                return this;
-              },
-              json(data: any) {
-                res.statusCode = this.statusCode;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
-              }
-            };
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          await new Promise<void>((resolve) => {
+            req.on('data', (chunk: any) => { bodyStr += chunk; });
+            req.on('end', () => resolve());
+          });
+        }
 
-            await handler({ method: 'POST', body }, mockRes);
-          } catch (e: any) {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: e?.message || 'Internal server error' }));
-          }
-        });
+        try {
+          const body = bodyStr ? JSON.parse(bodyStr) : {};
+          const handler = (await import(/* @vite-ignore */ `${handlerPath}?t=${Date.now()}`)).default;
+
+          const mockRes = {
+            statusCode: 200,
+            status(code: number) {
+              this.statusCode = code;
+              return this;
+            },
+            json(data: any) {
+              res.statusCode = this.statusCode;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(data));
+            }
+          };
+
+          await handler({ method: req.method, url: req.url, headers: req.headers, body }, mockRes);
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: e?.message || 'Internal server error' }));
+        }
       });
     }
   };
@@ -60,7 +70,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      emailApiPlugin(),
+      localApiPlugin(),
     ],
   };
 })

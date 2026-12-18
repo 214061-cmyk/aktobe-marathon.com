@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { marathonStorage } from './services/marathonStorage';
+import { supabase } from './services/supabaseClient';
 import { MarathonEvent } from './types/marathon';
 import { Navbar } from './components/Layout/Navbar';
 import { HeroSection } from './components/Hero/HeroSection';
@@ -57,16 +58,52 @@ export function App() {
   useEffect(() => {
     loadData();
 
-    // Check existing admin auth session
-    const authStatus = sessionStorage.getItem('marathon_admin_authenticated') === 'true';
-    setIsAdminAuthenticated(authStatus);
+    // Clean legacy insecure client-side admin flag if present
+    sessionStorage.removeItem('marathon_admin_authenticated');
 
-    // Check secret hash route (or password reset token) for Admin access
+    const syncAdminSession = async () => {
+      if (!supabase) {
+        setIsAdminAuthenticated(false);
+        return;
+      }
+      const { data } = await supabase.auth.getSession();
+      const session = data?.session;
+      const isAdmin = Boolean(session && session.user?.app_metadata?.role === 'admin');
+      setIsAdminAuthenticated(isAdmin);
+      if (isAdmin && session) {
+        marathonStorage.loadAdminDashboardData(session.access_token);
+      }
+    };
+
+    syncAdminSession();
+
+    const authListener = supabase
+      ? supabase.auth.onAuthStateChange((event, session) => {
+          const isAdmin = Boolean(session && session.user?.app_metadata?.role === 'admin');
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsAdminView(true);
+            setIsAdminAuthenticated(false);
+            return;
+          }
+          setIsAdminAuthenticated(isAdmin);
+          if (isAdmin && session) {
+            marathonStorage.loadAdminDashboardData(session.access_token);
+          } else {
+            marathonStorage.clearAdminMemory();
+          }
+        })
+      : null;
+
+    // Open admin login view only on #admin or ?admin=1 or recovery redirect
     const checkHashRoute = () => {
-      const hash = window.location.hash;
+      const hash = (window.location.hash || '').toLowerCase();
       const params = new URLSearchParams(window.location.search);
-      const resetToken = params.get('reset_token') || (hash.includes('reset_token=') ? new URLSearchParams(hash.split('?')[1] || '').get('reset_token') : null);
-      if (marathonStorage.isAdminHashMatch(hash) || (resetToken && marathonStorage.validateAdminRecoveryToken(resetToken))) {
+      if (
+        hash === '#admin' ||
+        hash.startsWith('#admin?') ||
+        hash.includes('type=recovery') ||
+        params.get('admin') === '1'
+      ) {
         setIsAdminView(true);
       }
     };
@@ -81,6 +118,7 @@ export function App() {
     window.addEventListener('marathon-storage-update', handleStorageUpdate);
 
     return () => {
+      authListener?.data.subscription.unsubscribe();
       window.removeEventListener('hashchange', checkHashRoute);
       window.removeEventListener('marathon-storage-update', handleStorageUpdate);
     };
@@ -93,13 +131,22 @@ export function App() {
     setIsAdminView(false);
   };
 
-  const handleLoginSuccess = () => {
+  const handleLoginSuccess = async () => {
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        await marathonStorage.loadAdminDashboardData(data.session.access_token);
+      }
+    }
     setIsAdminAuthenticated(true);
     setIsAdminView(true);
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('marathon_admin_authenticated');
+  const handleLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    marathonStorage.clearAdminMemory();
     setIsAdminAuthenticated(false);
     handleBackToSite();
   };

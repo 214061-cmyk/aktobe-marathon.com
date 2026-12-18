@@ -5,6 +5,7 @@ import { NewsletterManager } from './NewsletterManager';
 import { PromoCodesManager } from './PromoCodesManager';
 import { DocumentModal } from '../Legal/DocumentModal';
 import { marathonStorage } from '../../services/marathonStorage';
+import { supabase } from '../../services/supabaseClient';
 import { calculateAge, determineAgeCategory, DEFAULT_ADULT_CATEGORIES, DEFAULT_YOUTH_10K_CATEGORIES, DEFAULT_KIDS_CATEGORIES } from '../../utils/ageUtils';
 import { 
   LayoutDashboard, Calendar, Route, Users, QrCode, Trophy, 
@@ -1208,75 +1209,81 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   });
 
-  const handleOpenSecurityModal = () => {
-    const auth = marathonStorage.getAdminAuth();
+  const handleOpenSecurityModal = async () => {
+    let currentEmail = '';
+    if (supabase) {
+      const { data } = await supabase.auth.getUser();
+      currentEmail = data?.user?.email || '';
+    }
     setSecurityForm({
       currentPassword: '',
-      newUsername: auth.username,
+      newUsername: currentEmail,
       newPassword: '',
       confirmPassword: '',
-      secretHash: auth.secretHash
+      secretHash: 'admin'
     });
     setSecurityNotice(null);
     setCopiedSecretLink(false);
     setIsSecurityModalOpen(true);
   };
 
-  const handleSaveSecuritySettings = (e: React.FormEvent) => {
+  const handleSaveSecuritySettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSecurityNotice(null);
 
-    const currentAuth = marathonStorage.getAdminAuth();
-    if (securityForm.currentPassword !== currentAuth.password) {
-      setSecurityNotice({ type: 'error', text: 'Текущий пароль введен неверно' });
+    if (!supabase) {
+      setSecurityNotice({ type: 'error', text: 'Supabase Auth не настроен.' });
       return;
     }
 
-    const cleanUsername = securityForm.newUsername.trim();
-    if (cleanUsername.length < 3) {
-      setSecurityNotice({ type: 'error', text: 'Логин должен содержать минимум 3 символа' });
+    if (!securityForm.newPassword) {
+      setSecurityNotice({ type: 'error', text: 'Введите новый пароль.' });
+      return;
+    }
+    if (securityForm.newPassword.length < 8) {
+      setSecurityNotice({ type: 'error', text: 'Новый пароль должен содержать минимум 8 символов.' });
+      return;
+    }
+    if (securityForm.newPassword !== securityForm.confirmPassword) {
+      setSecurityNotice({ type: 'error', text: 'Новый пароль и подтверждение не совпадают.' });
       return;
     }
 
-    if (securityForm.newPassword) {
-      if (securityForm.newPassword.length < 6) {
-        setSecurityNotice({ type: 'error', text: 'Новый пароль должен содержать минимум 6 символов' });
-        return;
-      }
-      if (securityForm.newPassword !== securityForm.confirmPassword) {
-        setSecurityNotice({ type: 'error', text: 'Новый пароль и подтверждение не совпадают' });
-        return;
-      }
+    const { data: userData } = await supabase.auth.getUser();
+    const email = userData?.user?.email;
+    if (!email) {
+      setSecurityNotice({ type: 'error', text: 'Сессия не найдена. Войдите заново.' });
+      return;
     }
 
-    const cleanHash = securityForm.secretHash.trim().replace(/^#+/, '').replace(/\s+/g, '');
-    if (cleanHash.length < 6 || cleanHash.toLowerCase() === 'admin') {
-      setSecurityNotice({
-        type: 'error',
-        text: 'Секретный адрес должен содержать минимум 6 символов и не может быть "admin"'
+    if (securityForm.currentPassword) {
+      const { error: checkErr } = await supabase.auth.signInWithPassword({
+        email,
+        password: securityForm.currentPassword
       });
-      return;
+      if (checkErr) {
+        setSecurityNotice({ type: 'error', text: 'Текущий пароль введен неверно.' });
+        return;
+      }
     }
 
-    marathonStorage.saveAdminAuth({
-      username: cleanUsername,
-      ...(securityForm.newPassword ? { password: securityForm.newPassword } : {}),
-      secretHash: cleanHash
+    const { error: updateErr } = await supabase.auth.updateUser({
+      password: securityForm.newPassword
     });
-
-    if (window.location.hash) {
-      window.history.replaceState(null, '', `#${cleanHash}`);
+    if (updateErr) {
+      setSecurityNotice({ type: 'error', text: updateErr.message || 'Не удалось обновить пароль.' });
+      return;
     }
 
     setSecurityForm(prev => ({
       ...prev,
       currentPassword: '',
-      newUsername: cleanUsername,
+      newUsername: email,
       newPassword: '',
       confirmPassword: '',
-      secretHash: cleanHash
+      secretHash: 'admin'
     }));
-    setSecurityNotice({ type: 'success', text: 'Настройки безопасности и пароль успешно обновлены!' });
+    setSecurityNotice({ type: 'success', text: 'Пароль администратора в Supabase Auth успешно обновлен!' });
   };
 
   return (

@@ -155,6 +155,21 @@ export interface Participant {
   checkedInExpo?: boolean;
 }
 
+export interface PublicParticipant {
+  id: string;
+  eventId: string;
+  distanceId: string;
+  distanceName: string;
+  bibNumber: string;
+  firstName: string;
+  lastInitial: string;
+  gender: 'male' | 'female';
+  ageCategory: string;
+  city: string;
+  club?: string;
+  checkedInExpo?: boolean;
+}
+
 export type PromoCodeDiscountType = 'free' | 'percentage' | 'fixed';
 
 export interface PromoCode {

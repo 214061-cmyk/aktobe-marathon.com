@@ -1,29 +1,27 @@
-import type { MarathonEvent, Participant, RaceResult, Distance, DocumentKey, LegalDocument, NewsletterContact, EmailTemplate, EmailServerConfig, PromoCode, BlacklistEntry, AdminAuthConfig } from '../types/marathon';
-import { INITIAL_EVENTS, INITIAL_PARTICIPANTS, INITIAL_RESULTS, INITIAL_LEGAL_DOCUMENTS, DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_SERVER_CONFIG, DEFAULT_PROMO_CODES } from '../data/initialData';
-import initialSubscribersRaw from '../data/initialSubscribers.json';
+import type { MarathonEvent, Participant, PublicParticipant, RaceResult, Distance, DocumentKey, LegalDocument, NewsletterContact, EmailTemplate, EmailServerConfig, PromoCode, BlacklistEntry } from '../types/marathon';
+import { INITIAL_EVENTS, INITIAL_RESULTS, INITIAL_LEGAL_DOCUMENTS, DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_SERVER_CONFIG } from '../data/initialData';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import * as XLSX from 'xlsx';
 
 const STORAGE_KEY_EVENTS = 'qazaq_run_events_v2';
-const STORAGE_KEY_PARTICIPANTS = 'qazaq_run_participants_v2';
 const STORAGE_KEY_RESULTS = 'qazaq_run_results_v2';
 const STORAGE_KEY_DOCUMENTS = 'qazaq_run_documents_v2';
-const STORAGE_KEY_SUBSCRIBERS = 'qazaq_run_subscribers_v2';
 const STORAGE_KEY_EMAIL_TEMPLATES = 'qazaq_run_email_templates_v2';
 const STORAGE_KEY_EMAIL_SERVER = 'qazaq_run_email_server_v2';
-const STORAGE_KEY_PROMOCODES = 'qazaq_run_promocodes_v2';
-const STORAGE_KEY_BLACKLIST = 'qazaq_run_blacklist_v1';
-const STORAGE_KEY_ADMIN_AUTH = 'qazaq_run_admin_auth_v1';
 
-export const DEFAULT_ADMIN_SECRET_HASH = 'aqtobe-org-panel-7492';
+// Legacy PII / secret keys that must never persist in client localStorage
+const LEGACY_SENSITIVE_STORAGE_KEYS = [
+  'qazaq_run_participants_v2',
+  'qazaq_run_subscribers_v2',
+  'qazaq_run_blacklist_v1',
+  'qazaq_run_admin_auth_v1',
+  'qazaq_run_promocodes_v2'
+];
+
 export const ADMIN_RECOVERY_EMAIL = '214061@gmail.com';
-const DEFAULT_ADMIN_AUTH: AdminAuthConfig = {
-  username: 'admin',
-  password: 'admin2026',
-  secretHash: DEFAULT_ADMIN_SECRET_HASH
-};
 
-function eventToDb(e: MarathonEvent, blacklist?: BlacklistEntry[], adminAuth?: AdminAuthConfig) {
+function eventToDb(e: MarathonEvent) {
+  const { blacklist: _bl, adminAuth: _aa, ...safeOptionsConfig } = (e.optionsConfig || {}) as any;
   return {
     id: e.id,
     title: e.title,
@@ -43,10 +41,8 @@ function eventToDb(e: MarathonEvent, blacklist?: BlacklistEntry[], adminAuth?: A
     schedule: e.schedule || [],
     sponsors: e.sponsors || [],
     options_config: {
-      ...(e.optionsConfig || {}),
-      resultsUrl: e.resultsUrl || '',
-      ...(blacklist !== undefined ? { blacklist } : {}),
-      ...(adminAuth ? { adminAuth } : {})
+      ...safeOptionsConfig,
+      resultsUrl: e.resultsUrl || ''
     }
   };
 }
@@ -145,6 +141,7 @@ function dbToParticipant(row: any): Participant {
 
 class MarathonStorage {
   private events: MarathonEvent[] = [];
+  private publicParticipants: PublicParticipant[] = [];
   private participants: Participant[] = [];
   private results: RaceResult[] = [];
   private documents: LegalDocument[] = INITIAL_LEGAL_DOCUMENTS;
@@ -153,7 +150,6 @@ class MarathonStorage {
   private emailServerConfig: EmailServerConfig = DEFAULT_EMAIL_SERVER_CONFIG;
   private promoCodes: PromoCode[] = [];
   private blacklist: BlacklistEntry[] = [];
-  private adminAuth: AdminAuthConfig = { ...DEFAULT_ADMIN_AUTH };
   private isSyncing = false;
   private realtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -163,11 +159,15 @@ class MarathonStorage {
 
   private init() {
     try {
+      // Immediately wipe legacy PII / secret keys from browser localStorage
+      if (typeof localStorage !== 'undefined') {
+        for (const legacyKey of LEGACY_SENSITIVE_STORAGE_KEYS) {
+          localStorage.removeItem(legacyKey);
+        }
+      }
+
       const storedEvents = localStorage.getItem(STORAGE_KEY_EVENTS);
       this.events = storedEvents ? JSON.parse(storedEvents) : INITIAL_EVENTS;
-
-      const storedParts = localStorage.getItem(STORAGE_KEY_PARTICIPANTS);
-      this.participants = storedParts ? JSON.parse(storedParts) : INITIAL_PARTICIPANTS;
 
       const storedRes = localStorage.getItem(STORAGE_KEY_RESULTS);
       this.results = storedRes ? JSON.parse(storedRes) : INITIAL_RESULTS;
@@ -187,52 +187,23 @@ class MarathonStorage {
         this.documents = this.sanitizeDocuments(INITIAL_LEGAL_DOCUMENTS);
       }
 
-      const storedSubs = localStorage.getItem(STORAGE_KEY_SUBSCRIBERS);
-      this.subscribers = storedSubs ? JSON.parse(storedSubs) : (initialSubscribersRaw as unknown as NewsletterContact[]);
-
       const storedTpls = localStorage.getItem(STORAGE_KEY_EMAIL_TEMPLATES);
       this.emailTemplates = storedTpls ? JSON.parse(storedTpls) : DEFAULT_EMAIL_TEMPLATES;
 
       const storedServer = localStorage.getItem(STORAGE_KEY_EMAIL_SERVER);
       this.emailServerConfig = storedServer ? JSON.parse(storedServer) : DEFAULT_EMAIL_SERVER_CONFIG;
-
-      const storedPromos = localStorage.getItem(STORAGE_KEY_PROMOCODES);
-      this.promoCodes = storedPromos ? JSON.parse(storedPromos) : DEFAULT_PROMO_CODES;
-
-      const storedBlacklist = localStorage.getItem(STORAGE_KEY_BLACKLIST);
-      this.blacklist = storedBlacklist ? JSON.parse(storedBlacklist) : [];
-
-      const storedAdminAuth = localStorage.getItem(STORAGE_KEY_ADMIN_AUTH);
-      this.adminAuth = storedAdminAuth
-        ? { ...DEFAULT_ADMIN_AUTH, ...JSON.parse(storedAdminAuth) }
-        : { ...DEFAULT_ADMIN_AUTH };
     } catch {
       this.events = INITIAL_EVENTS;
-      this.participants = INITIAL_PARTICIPANTS;
       this.results = INITIAL_RESULTS;
       this.documents = [...INITIAL_LEGAL_DOCUMENTS];
-      this.subscribers = (initialSubscribersRaw as unknown as NewsletterContact[]);
       this.emailTemplates = DEFAULT_EMAIL_TEMPLATES;
       this.emailServerConfig = DEFAULT_EMAIL_SERVER_CONFIG;
-      this.promoCodes = DEFAULT_PROMO_CODES;
-      this.blacklist = [];
-      this.adminAuth = { ...DEFAULT_ADMIN_AUTH };
     }
 
-    // Listen for cross-tab localStorage updates (e.g. ban added in admin tab while registration tab is open)
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
         try {
-          if (e.key === STORAGE_KEY_BLACKLIST) {
-            this.reloadBlacklistFromLocal();
-            window.dispatchEvent(new Event('marathon-storage-update'));
-          } else if (e.key === STORAGE_KEY_ADMIN_AUTH) {
-            this.reloadAdminAuthFromLocal();
-            window.dispatchEvent(new Event('marathon-storage-update'));
-          } else if (e.key === STORAGE_KEY_PARTICIPANTS && e.newValue) {
-            this.participants = JSON.parse(e.newValue);
-            window.dispatchEvent(new Event('marathon-storage-update'));
-          } else if (e.key === STORAGE_KEY_EVENTS && e.newValue) {
+          if (e.key === STORAGE_KEY_EVENTS && e.newValue) {
             this.events = JSON.parse(e.newValue);
             window.dispatchEvent(new Event('marathon-storage-update'));
           }
@@ -240,12 +211,41 @@ class MarathonStorage {
           // Ignore malformed storage event payloads
         }
       });
+
+      // Load safe public participant list (non-PII) from server endpoint
+      this.loadPublicParticipants();
     }
 
-    // If Supabase SQL is configured, sync in background
+    // If Supabase SQL is configured, sync public events in background
     if (isSupabaseConfigured && supabase) {
       this.syncFromSupabase();
       this.setupRealtimeSubscription();
+    }
+  }
+
+  public async loadPublicParticipants() {
+    try {
+      const resp = await fetch('/api/public-participants');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data?.success && Array.isArray(data.participants)) {
+        this.publicParticipants = data.participants;
+        if (this.events.length > 0) {
+          this.events = this.events.map(ev => ({
+            ...ev,
+            distances: ev.distances.map(d => ({
+              ...d,
+              registeredCount: this.publicParticipants.filter(
+                p => p.eventId === ev.id && p.distanceId === d.id
+              ).length
+            }))
+          }));
+          this.persistLocalOnly();
+        }
+        window.dispatchEvent(new Event('marathon-storage-update'));
+      }
+    } catch {
+      // Ignore network errors during initial load
     }
   }
 
@@ -254,7 +254,7 @@ class MarathonStorage {
     this.isSyncing = true;
 
     try {
-      // 1. Fetch events
+      // Fetch ONLY public events (never read PII tables directly on client)
       const { data: dbEvents, error: eventsErr } = await supabase
         .from('events')
         .select('*')
@@ -262,83 +262,11 @@ class MarathonStorage {
 
       if (!eventsErr && dbEvents && dbEvents.length > 0) {
         this.events = dbEvents.map(dbToEvent);
-
-        // Merge cloud-synced blacklist entries from events' optionsConfig
-        const cloudEntries: BlacklistEntry[] = [];
-        for (const ev of this.events) {
-          if (Array.isArray(ev.optionsConfig?.blacklist) && ev.optionsConfig.blacklist.length > 0) {
-            cloudEntries.push(...ev.optionsConfig.blacklist);
-          }
-        }
-        if (cloudEntries.length > 0) {
-          const merged = new Map<string, BlacklistEntry>();
-          for (const localItem of this.blacklist) {
-            if (localItem && localItem.id) merged.set(localItem.id, localItem);
-          }
-          for (const cloudItem of cloudEntries) {
-            if (cloudItem && cloudItem.id) merged.set(cloudItem.id, cloudItem);
-          }
-          this.blacklist = Array.from(merged.values());
-        }
-
-        // Sync cloud-saved admin credentials if available
-        let bestCloudAuth: AdminAuthConfig | null = null;
-        for (const ev of this.events) {
-          const cand = ev.optionsConfig?.adminAuth;
-          if (cand && cand.username && cand.password) {
-            if (
-              !bestCloudAuth ||
-              (cand.updatedAt && (!bestCloudAuth.updatedAt || cand.updatedAt > bestCloudAuth.updatedAt))
-            ) {
-              bestCloudAuth = cand;
-            }
-          }
-        }
-        if (bestCloudAuth) {
-          if (
-            !this.adminAuth.updatedAt ||
-            (bestCloudAuth.updatedAt && bestCloudAuth.updatedAt >= this.adminAuth.updatedAt)
-          ) {
-            this.adminAuth = { ...DEFAULT_ADMIN_AUTH, ...bestCloudAuth };
-          }
-        }
-      } else if (!eventsErr && (!dbEvents || dbEvents.length === 0)) {
-        // Seed initial events to Supabase if database table is empty
-        for (const ev of this.events) {
-          await supabase.from('events').upsert(eventToDb(ev, this.blacklist, this.adminAuth));
-        }
       }
 
-      // 2. Fetch participants (preserve recent local registrations made within the last 30s)
-      const { data: dbParts, error: partsErr } = await supabase
-        .from('participants')
-        .select('*')
-        .order('registration_date', { ascending: false });
+      await this.loadPublicParticipants();
 
-      if (!partsErr && dbParts) {
-        const fetched = dbParts.map(dbToParticipant);
-        const fetchedIds = new Set(fetched.map(p => p.id));
-        const nowMs = Date.now();
-        const recentLocal = this.participants.filter(p => {
-          if (fetchedIds.has(p.id)) return false;
-          const regTime = new Date(p.registrationDate).getTime();
-          return !isNaN(regTime) && nowMs - regTime < 30000;
-        });
-        this.participants = [...recentLocal, ...fetched];
-
-        // Recalculate registeredCount on all distances from actual participants
-        this.events = this.events.map(ev => ({
-          ...ev,
-          distances: ev.distances.map(d => ({
-            ...d,
-            registeredCount: this.participants.filter(
-              p => p.eventId === ev.id && p.distanceId === d.id
-            ).length
-          }))
-        }));
-      }
-
-      // Persist local cache & notify UI
+      // Persist non-PII local cache & notify UI
       this.persistLocalOnly();
       window.dispatchEvent(new Event('marathon-storage-update'));
     } catch (e) {
@@ -371,16 +299,12 @@ class MarathonStorage {
 
   private persistLocalOnly() {
     try {
+      // Only non-PII public/UI state is cached in localStorage
       localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(this.events));
-      localStorage.setItem(STORAGE_KEY_PARTICIPANTS, JSON.stringify(this.participants));
       localStorage.setItem(STORAGE_KEY_RESULTS, JSON.stringify(this.results));
       localStorage.setItem(STORAGE_KEY_DOCUMENTS, JSON.stringify(this.documents));
-      localStorage.setItem(STORAGE_KEY_SUBSCRIBERS, JSON.stringify(this.subscribers));
       localStorage.setItem(STORAGE_KEY_EMAIL_TEMPLATES, JSON.stringify(this.emailTemplates));
       localStorage.setItem(STORAGE_KEY_EMAIL_SERVER, JSON.stringify(this.emailServerConfig));
-      localStorage.setItem(STORAGE_KEY_PROMOCODES, JSON.stringify(this.promoCodes));
-      localStorage.setItem(STORAGE_KEY_BLACKLIST, JSON.stringify(this.blacklist));
-      localStorage.setItem(STORAGE_KEY_ADMIN_AUTH, JSON.stringify(this.adminAuth));
     } catch (e) {
       console.error('Storage cache error', e);
     }
@@ -492,7 +416,7 @@ class MarathonStorage {
 
     // Async sync to SQL Database
     if (supabase) {
-      supabase.from('events').upsert(eventToDb(event, this.blacklist, this.adminAuth)).then(({ error }) => {
+      supabase.from('events').upsert(eventToDb(event)).then(({ error }) => {
         if (error) console.error('Supabase saveEvent error:', error);
       });
     }
@@ -895,12 +819,12 @@ class MarathonStorage {
 
   public resetToDefaults(): void {
     this.events = INITIAL_EVENTS;
-    this.participants = INITIAL_PARTICIPANTS;
+    this.participants = [];
     this.results = INITIAL_RESULTS;
-    this.subscribers = (initialSubscribersRaw as unknown as NewsletterContact[]);
+    this.subscribers = [];
     this.emailTemplates = DEFAULT_EMAIL_TEMPLATES;
     this.emailServerConfig = DEFAULT_EMAIL_SERVER_CONFIG;
-    this.promoCodes = DEFAULT_PROMO_CODES;
+    this.promoCodes = [];
     this.persist();
   }
 
@@ -985,7 +909,7 @@ class MarathonStorage {
   }
 
   public resetSubscribersToDefault(): void {
-    this.subscribers = (initialSubscribersRaw as unknown as NewsletterContact[]);
+    this.subscribers = [];
     this.persist();
   }
 
@@ -1079,7 +1003,7 @@ class MarathonStorage {
   }
 
   public resetPromoCodes(): void {
-    this.promoCodes = [...DEFAULT_PROMO_CODES];
+    this.promoCodes = [];
     this.persist();
   }
 
@@ -1298,55 +1222,11 @@ class MarathonStorage {
     return false;
   }
 
-  private reloadBlacklistFromLocal(): void {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_BLACKLIST);
-      if (stored !== null) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          this.blacklist = parsed;
-        }
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-  }
-
-  private syncBlacklistToCloud(): void {
-    if (!supabase || this.events.length === 0) return;
-    const primaryEvent = this.events[0];
-    const updatedOptions = {
-      ...(primaryEvent.optionsConfig || {
-        enableTShirt: true,
-        tShirtPrice: 0,
-        enableMedalEngraving: true,
-        medalEngravingPrice: 2000,
-        enablePastaParty: true,
-        pastaPartyPrice: 3500,
-        enableCharity: true
-      }),
-      blacklist: this.blacklist,
-      adminAuth: this.adminAuth
-    };
-    primaryEvent.optionsConfig = updatedOptions;
-    this.persistLocalOnly();
-
-    supabase
-      .from('events')
-      .update({ options_config: updatedOptions })
-      .eq('id', primaryEvent.id)
-      .then(({ error }) => {
-        if (error) console.error('Supabase syncBlacklistToCloud error:', error);
-      });
-  }
-
   public getBlacklist(): BlacklistEntry[] {
-    this.reloadBlacklistFromLocal();
     return [...this.blacklist];
   }
 
   public addToBlacklist(entry: Omit<BlacklistEntry, 'id' | 'createdAt' | 'normalizedPhone'>): BlacklistEntry {
-    this.reloadBlacklistFromLocal();
     const cleanPhone = this.cleanPhoneDigits(entry.phone);
     const newEntry: BlacklistEntry = {
       ...entry,
@@ -1356,12 +1236,10 @@ class MarathonStorage {
     };
     this.blacklist.unshift(newEntry);
     this.persist();
-    this.syncBlacklistToCloud();
     return newEntry;
   }
 
   public updateBlacklistEntry(entry: BlacklistEntry): BlacklistEntry {
-    this.reloadBlacklistFromLocal();
     const cleanPhone = this.cleanPhoneDigits(entry.phone);
     const idx = this.blacklist.findIndex(b => b.id === entry.id);
     if (idx >= 0) {
@@ -1370,16 +1248,13 @@ class MarathonStorage {
         normalizedPhone: cleanPhone
       };
       this.persist();
-      this.syncBlacklistToCloud();
     }
     return entry;
   }
 
   public removeFromBlacklist(id: string): void {
-    this.reloadBlacklistFromLocal();
     this.blacklist = this.blacklist.filter(b => b.id !== id);
     this.persist();
-    this.syncBlacklistToCloud();
   }
 
   public checkBlacklist(data: {
@@ -1389,7 +1264,6 @@ class MarathonStorage {
     lastName?: string;
     birthDate?: string;
   }): { blocked: boolean; entry?: BlacklistEntry; reason?: string } {
-    this.reloadBlacklistFromLocal();
     if (!this.blacklist || this.blacklist.length === 0) {
       return { blocked: false };
     }
@@ -1499,128 +1373,108 @@ class MarathonStorage {
     return { blocked: false };
   }
 
-  // --- ADMIN AUTH & SECURITY ---
-  private reloadAdminAuthFromLocal(): void {
+  // --- PUBLIC NON-PII PARTICIPANTS & SERVER-AUTH ADMIN DATA ---
+  public getPublicParticipants(eventId?: string): PublicParticipant[] {
+    if (eventId) {
+      return this.publicParticipants.filter(p => p.eventId === eventId);
+    }
+    return [...this.publicParticipants];
+  }
+
+  public addPublicParticipantFromRegistration(p: Participant): void {
+    const last = (p.lastName || '').trim();
+    const safeItem: PublicParticipant = {
+      id: p.id,
+      eventId: p.eventId,
+      distanceId: p.distanceId,
+      distanceName: p.distanceName,
+      bibNumber: p.bibNumber,
+      firstName: p.firstName,
+      lastInitial: last ? `${last.charAt(0).toUpperCase()}.` : '',
+      gender: p.gender,
+      ageCategory: p.ageCategory,
+      city: p.city,
+      club: p.club,
+      checkedInExpo: Boolean(p.checkedInExpo)
+    };
+    this.publicParticipants.unshift(safeItem);
+    const ev = this.getEventById(p.eventId);
+    const dist = ev?.distances.find(d => d.id === p.distanceId);
+    if (ev && dist) {
+      dist.registeredCount = this.publicParticipants.filter(
+        item => item.eventId === ev.id && item.distanceId === dist.id
+      ).length;
+    }
+    this.persist();
+  }
+
+  public async loadAdminDashboardData(accessToken: string): Promise<boolean> {
+    if (!accessToken) return false;
     try {
-      const stored = localStorage.getItem(STORAGE_KEY_ADMIN_AUTH);
-      if (stored !== null) {
-        const parsed = JSON.parse(stored);
-        if (parsed && typeof parsed === 'object') {
-          this.adminAuth = { ...DEFAULT_ADMIN_AUTH, ...parsed };
-        }
+      const resp = await fetch('/api/admin?resource=dashboard', {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      if (!data?.success) return false;
+
+      if (Array.isArray(data.participants)) {
+        this.participants = data.participants.map(dbToParticipant);
       }
+      if (Array.isArray(data.subscribers)) {
+        this.subscribers = data.subscribers.map((row: any) => ({
+          id: row.id,
+          email: row.email,
+          fullName: row.full_name || row.fullName || '',
+          name: row.full_name || row.first_name || row.name || '',
+          firstName: row.first_name || row.firstName || '',
+          phone: row.phone || '',
+          city: row.city || '',
+          source: row.source || 'website',
+          status: row.status || 'active',
+          active: (row.status || 'active') === 'active',
+          subscribedAt: row.subscribed_at || row.created_at || ''
+        }));
+      }
+      if (Array.isArray(data.blacklist)) {
+        this.blacklist = data.blacklist.map((row: any) => ({
+          id: row.id,
+          fullName: row.full_name || row.fullName || '',
+          email: row.email || '',
+          phone: row.phone || '',
+          normalizedPhone: (row.phone || '').replace(/\D/g, ''),
+          birthDate: row.birth_date || row.birthDate || '',
+          reason: row.reason || '',
+          publicMessage: row.public_message || row.publicMessage || '',
+          createdAt: row.blocked_at || row.createdAt || new Date().toISOString()
+        }));
+      }
+      if (Array.isArray(data.promocodes)) {
+        this.promoCodes = data.promocodes.map((row: any) => ({
+          id: row.id,
+          code: row.code,
+          discountType: row.discount_type || row.discountType,
+          discountValue: Number(row.discount_value ?? row.discountValue ?? 0),
+          eventId: row.event_id || row.eventId || undefined,
+          maxUses: row.max_uses ?? row.maxUses ?? undefined,
+          usedCount: Number(row.used_count ?? row.usedCount ?? 0),
+          active: Boolean(row.active),
+          description: row.description || ''
+        }));
+      }
+      window.dispatchEvent(new Event('marathon-storage-update'));
+      return true;
     } catch {
-      // Ignore storage read errors
-    }
-  }
-
-  public getAdminAuth(): AdminAuthConfig {
-    this.reloadAdminAuthFromLocal();
-    return { ...this.adminAuth };
-  }
-
-  public saveAdminAuth(updates: Partial<AdminAuthConfig>): AdminAuthConfig {
-    this.reloadAdminAuthFromLocal();
-    const cleanedHash = (updates.secretHash ?? this.adminAuth.secretHash)
-      .trim()
-      .replace(/^#+/, '')
-      .replace(/\s+/g, '') || DEFAULT_ADMIN_SECRET_HASH;
-
-    this.adminAuth = {
-      username: (updates.username ?? this.adminAuth.username).trim() || DEFAULT_ADMIN_AUTH.username,
-      password: updates.password !== undefined && updates.password !== '' ? updates.password : this.adminAuth.password,
-      secretHash: cleanedHash,
-      updatedAt: new Date().toISOString()
-    };
-
-    this.persist();
-    this.syncBlacklistToCloud();
-    return { ...this.adminAuth };
-  }
-
-  public verifyAdminCredentials(username: string, password: string): boolean {
-    this.reloadAdminAuthFromLocal();
-    return (
-      username.trim().toLowerCase() === this.adminAuth.username.trim().toLowerCase() &&
-      password === this.adminAuth.password
-    );
-  }
-
-  public isAdminHashMatch(rawHash: string): boolean {
-    this.reloadAdminAuthFromLocal();
-    const baseHash = rawHash.split('?')[0] || '';
-    const cleaned = baseHash.trim().toLowerCase().replace(/^#+/, '');
-    if (!cleaned) return false;
-    return (
-      cleaned === this.adminAuth.secretHash.trim().toLowerCase() ||
-      cleaned === DEFAULT_ADMIN_SECRET_HASH
-    );
-  }
-
-  public createAdminRecoveryToken(): { token: string; expiresAt: string; secretHash: string; username: string } {
-    this.reloadAdminAuthFromLocal();
-    const bytes = new Uint8Array(24);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(bytes);
-    } else {
-      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-    }
-    const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-
-    this.adminAuth = {
-      ...this.adminAuth,
-      recoveryToken: token,
-      recoveryExpiresAt: expiresAt,
-      updatedAt: new Date().toISOString()
-    };
-
-    this.persist();
-    this.syncBlacklistToCloud();
-
-    return {
-      token,
-      expiresAt,
-      secretHash: this.adminAuth.secretHash || DEFAULT_ADMIN_SECRET_HASH,
-      username: this.adminAuth.username || 'admin'
-    };
-  }
-
-  public validateAdminRecoveryToken(token: string): boolean {
-    this.reloadAdminAuthFromLocal();
-    const clean = (token || '').trim();
-    if (!clean || !this.adminAuth.recoveryToken || !this.adminAuth.recoveryExpiresAt) {
       return false;
     }
-    if (clean !== this.adminAuth.recoveryToken) {
-      return false;
-    }
-    const expTime = new Date(this.adminAuth.recoveryExpiresAt).getTime();
-    return !isNaN(expTime) && expTime > Date.now();
   }
 
-  public completeAdminPasswordReset(
-    token: string,
-    newPassword: string
-  ): { success: boolean; username?: string; error?: string } {
-    if (!this.validateAdminRecoveryToken(token)) {
-      return { success: false, error: 'Ссылка восстановления недействительна или срок её действия (30 мин) истёк.' };
-    }
-    if (!newPassword || newPassword.length < 6) {
-      return { success: false, error: 'Новый пароль должен содержать минимум 6 символов.' };
-    }
-
-    this.adminAuth = {
-      ...this.adminAuth,
-      password: newPassword,
-      recoveryToken: undefined,
-      recoveryExpiresAt: undefined,
-      updatedAt: new Date().toISOString()
-    };
-
-    this.persist();
-    this.syncBlacklistToCloud();
-    return { success: true, username: this.adminAuth.username };
+  public clearAdminMemory(): void {
+    this.participants = [];
+    this.subscribers = [];
+    this.blacklist = [];
+    this.promoCodes = [];
+    window.dispatchEvent(new Event('marathon-storage-update'));
   }
 }
 

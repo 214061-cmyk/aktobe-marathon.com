@@ -20,7 +20,7 @@ export const ParticipantsList: React.FC<ParticipantsListProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const itemsPerPage = 15;
 
-  const participants = marathonStorage.getParticipants(event.id);
+  const participants = marathonStorage.getPublicParticipants(event.id);
 
   // Filtered Participants
   const filteredRunners = useMemo(() => {
@@ -29,7 +29,7 @@ export const ParticipantsList: React.FC<ParticipantsListProps> = ({
       const matchesSearch = 
         !query ||
         p.firstName.toLowerCase().includes(query) ||
-        p.lastName.toLowerCase().includes(query) ||
+        p.lastInitial.toLowerCase().includes(query) ||
         p.bibNumber.toLowerCase().includes(query) ||
         p.city.toLowerCase().includes(query) ||
         (p.club && p.club.toLowerCase().includes(query));
@@ -247,7 +247,7 @@ export const ParticipantsList: React.FC<ParticipantsListProps> = ({
                     {/* Athlete Name & Gender */}
                     <td className="py-3.5 px-4 font-bold text-slate-900">
                       <div className="flex items-center gap-2">
-                        <span>{runner.lastName} {runner.firstName}</span>
+                        <span>{runner.firstName} {runner.lastInitial}</span>
                         <span className={`text-[10px] font-black uppercase px-1.5 py-0.2 rounded ${
                           runner.gender === 'male' ? 'bg-blue-50 text-blue-600' : 'bg-rose-50 text-rose-600'
                         }`}>
@@ -265,9 +265,6 @@ export const ParticipantsList: React.FC<ParticipantsListProps> = ({
                     <td className="py-3.5 px-4">
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
                         {runner.ageCategory}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block mt-0.5 font-mono">
-                        {runner.age} лет
                       </span>
                     </td>
 
