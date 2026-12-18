@@ -532,12 +532,8 @@ class MarathonStorage {
       this.persist();
     }
 
-    // Async sync to SQL Database
-    if (supabase) {
-      supabase.from('participants').insert(participantToDb(newParticipant)).then(({ error }) => {
-        if (error) console.error('Supabase registerParticipant error:', error);
-      });
-    }
+    // Sync via authenticated admin server endpoint (never direct DB write from client)
+    this.callAdminApi('upsert_participant', participantToDb(newParticipant));
 
     return newParticipant;
   }
@@ -572,15 +568,7 @@ class MarathonStorage {
       this.persist();
     }
 
-    if (supabase) {
-      let query = supabase.from('participants').delete().eq('emergency_contact', 'LOAD_TEST_SIMULATION');
-      if (eventId) {
-        query = query.eq('event_id', eventId);
-      }
-      query.then(({ error }) => {
-        if (error) console.error('Supabase cleanupSimulatedParticipants error:', error);
-      });
-    }
+    this.callAdminApi('cleanup_simulated', { eventId });
 
     return toRemove.length;
   }
@@ -591,12 +579,8 @@ class MarathonStorage {
       this.participants[idx] = participant;
       this.persist();
 
-      // Async sync to SQL Database
-      if (supabase) {
-        supabase.from('participants').update(participantToDb(participant)).eq('id', participant.id).then(({ error }) => {
-          if (error) console.error('Supabase updateParticipant error:', error);
-        });
-      }
+      // Sync via authenticated admin server endpoint
+      this.callAdminApi('upsert_participant', participantToDb(participant));
     }
     return participant;
   }
@@ -619,12 +603,8 @@ class MarathonStorage {
       this.persist();
     }
 
-    // Async sync to SQL Database
-    if (supabase) {
-      supabase.from('participants').delete().eq('id', id).then(({ error }) => {
-        if (error) console.error('Supabase deleteParticipant error:', error);
-      });
-    }
+    // Sync via authenticated admin server endpoint
+    this.callAdminApi('delete_participant', { id });
   }
 
   public toggleExpoCheckin(id: string): Participant | undefined {
@@ -634,16 +614,31 @@ class MarathonStorage {
       const isChecked = this.participants[idx].checkedInExpo;
       this.persist();
 
-      // Async sync to SQL Database
-      if (supabase) {
-        supabase.from('participants').update({ checked_in_expo: isChecked }).eq('id', id).then(({ error }) => {
-          if (error) console.error('Supabase toggleExpoCheckin error:', error);
-        });
-      }
+      // Sync via authenticated admin server endpoint
+      this.callAdminApi('toggle_checkin', { id, checkedInExpo: isChecked });
 
       return this.participants[idx];
     }
     return undefined;
+  }
+
+  private async callAdminApi(action: string, payload: unknown): Promise<void> {
+    if (!supabase) return;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) return;
+      await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ action, payload })
+      });
+    } catch {
+      // Ignore transient network errors
+    }
   }
 
   public updateDistance(eventId: string, updatedDistance: Distance): void {

@@ -57,6 +57,17 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true });
       }
 
+      if (action === 'cleanup_simulated') {
+        const { eventId } = payload || {};
+        let query = adminClient.from('participants').delete().eq('emergency_contact', 'LOAD_TEST_SIMULATION');
+        if (eventId) {
+          query = query.eq('event_id', eventId);
+        }
+        const { error } = await query;
+        if (error) return res.status(500).json({ success: false, error: error.message });
+        return res.status(200).json({ success: true });
+      }
+
       if (action === 'upsert_participant') {
         const { error } = await adminClient.from('participants').upsert(payload);
         if (error) return res.status(500).json({ success: false, error: error.message });

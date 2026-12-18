@@ -488,7 +488,7 @@ export const PromoCodesManager: React.FC<PromoCodesManagerProps> = ({ events }) 
                     required
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                    placeholder="Например: VIPFREE, RUN30"
+                    placeholder="Например: MARATHON2027"
                     className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-white font-mono font-bold tracking-wider text-sm uppercase focus:outline-none focus:border-red-500"
                   />
                   <button

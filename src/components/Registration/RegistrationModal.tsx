@@ -1094,7 +1094,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                           handleApplyPromoCode();
                         }
                       }}
-                      placeholder="Введите код (например: VIPFREE, RUN30)"
+                      placeholder="Введите промокод (например: MARATHON2027)"
                       className="flex-1 bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-900 tracking-wider placeholder:text-slate-400 placeholder:font-normal uppercase focus:outline-none focus:border-red-600"
                     />
                     <button
