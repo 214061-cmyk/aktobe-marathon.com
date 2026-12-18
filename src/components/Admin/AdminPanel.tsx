@@ -4932,17 +4932,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             )}
 
             <form onSubmit={handleSaveSecuritySettings} className="space-y-4 text-xs">
-              {/* Secret URL Preview & Copy */}
+              {/* Admin Panel URL Preview & Copy */}
               <div className="p-3.5 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
-                    Секретная ссылка на панель управления
+                    Ссылка на панель управления (Supabase Auth)
                   </span>
                   <button
                     type="button"
                     onClick={() => {
-                      const cleanSlug = (securityForm.secretHash || 'aqtobe-org-panel-7492').trim().replace(/^#+/, '').replace(/\s+/g, '');
-                      const fullUrl = `https://aktobe-marathoncom.vercel.app/#${cleanSlug}`;
+                      const fullUrl = `${window.location.origin}/#admin`;
                       navigator.clipboard?.writeText(fullUrl);
                       setCopiedSecretLink(true);
                       setTimeout(() => setCopiedSecretLink(false), 2500);
@@ -4955,21 +4954,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-lime-300 break-all">
-                  {`https://aktobe-marathoncom.vercel.app/#${(securityForm.secretHash || 'aqtobe-org-panel-7492').trim().replace(/^#+/, '').replace(/\s+/g, '')}`}
-                </div>
-
-                <div>
-                  <label className="text-[11px] text-zinc-400 block mb-1">
-                    Изменить секретный хэш (после #):
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="aqtobe-org-panel-7492"
-                    value={securityForm.secretHash}
-                    onChange={e => setSecurityForm(prev => ({ ...prev, secretHash: e.target.value }))}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-white font-mono text-xs focus:border-lime-400 focus:outline-none"
-                  />
+                  {`${window.location.origin}/#admin`}
                 </div>
               </div>
 
