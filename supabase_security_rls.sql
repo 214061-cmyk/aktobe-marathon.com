@@ -62,13 +62,23 @@ BEGIN
   END IF;
 END $$;
 
--- 3. Сбросить старые открытые политики (если были)
+-- 3. Сбросить ВСЕ старые политики на защищённых таблицах (независимо от их имён)
+DO $$
+DECLARE
+  pol record;
+BEGIN
+  FOR pol IN
+    SELECT tablename, policyname
+    FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename IN ('participants', 'subscribers', 'blacklist', 'promocodes')
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
+  END LOOP;
+END $$;
+
 DROP POLICY IF EXISTS "Public read events" ON events;
 DROP POLICY IF EXISTS "Allow all on events" ON events;
-DROP POLICY IF EXISTS "Allow all on participants" ON participants;
-DROP POLICY IF EXISTS "Allow all on subscribers" ON subscribers;
-DROP POLICY IF EXISTS "Allow all on blacklist" ON blacklist;
-DROP POLICY IF EXISTS "Allow all on promocodes" ON promocodes;
 
 -- 4. Разрешить публичное чтение ТОЛЬКО каталога мероприятий (запись — только через сервер с service_role)
 CREATE POLICY "Public read events"
