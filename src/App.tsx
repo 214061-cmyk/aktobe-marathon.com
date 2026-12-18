@@ -79,17 +79,24 @@ export function App() {
 
     const authListener = supabase
       ? supabase.auth.onAuthStateChange((event, session) => {
-          const isAdmin = Boolean(session && session.user?.app_metadata?.role === 'admin');
           if (event === 'PASSWORD_RECOVERY') {
             setIsAdminView(true);
             setIsAdminAuthenticated(false);
             return;
           }
+          if (event === 'SIGNED_OUT') {
+            setIsAdminAuthenticated(false);
+            marathonStorage.clearAdminMemory();
+            return;
+          }
+          // Let AdminLogin.handleSubmit finish server /api/admin?resource=verify before switching views
+          if (event === 'SIGNED_IN') {
+            return;
+          }
+          const isAdmin = Boolean(session && session.user?.app_metadata?.role === 'admin');
           setIsAdminAuthenticated(isAdmin);
           if (isAdmin && session) {
             marathonStorage.loadAdminDashboardData(session.access_token);
-          } else {
-            marathonStorage.clearAdminMemory();
           }
         })
       : null;

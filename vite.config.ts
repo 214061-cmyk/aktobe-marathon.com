@@ -2,15 +2,17 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 // Custom dev middleware for local /api/* testing
 function localApiPlugin() {
   const routes: Record<string, string> = {
-    '/api/send-email': './api/send-email.js',
-    '/api/public-participants': './api/public-participants.js',
-    '/api/register': './api/register.js',
-    '/api/check-promo': './api/check-promo.js',
-    '/api/admin': './api/admin.js',
+    '/api/send-email': 'api/send-email.js',
+    '/api/public-participants': 'api/public-participants.js',
+    '/api/register': 'api/register.js',
+    '/api/check-promo': 'api/check-promo.js',
+    '/api/admin': 'api/admin.js',
   };
 
   return {
@@ -33,7 +35,9 @@ function localApiPlugin() {
 
         try {
           const body = bodyStr ? JSON.parse(bodyStr) : {};
-          const handler = (await import(/* @vite-ignore */ `${handlerPath}?t=${Date.now()}`)).default;
+          const absPath = path.resolve(process.cwd(), handlerPath);
+          const moduleUrl = `${pathToFileURL(absPath).href}?t=${Date.now()}`;
+          const handler = (await import(/* @vite-ignore */ moduleUrl)).default;
 
           const mockRes = {
             statusCode: 200,
