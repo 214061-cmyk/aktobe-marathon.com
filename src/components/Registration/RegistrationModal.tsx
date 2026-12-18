@@ -183,17 +183,32 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const totalPrice = finalSlotAmount + charityPrice;
   const isFreeRegistration = (appliedPromo?.discountType === 'free' && charityPrice === 0) || (totalPrice === 0);
 
-  const handleApplyPromoCode = () => {
+  const handleApplyPromoCode = async () => {
     if (!promoInput.trim()) return;
-    const result = marathonStorage.validatePromoCode(promoInput, event.id, selectedDistance?.id, rawSubtotal);
-    if (result.valid && result.promoCode) {
-      setAppliedPromo(result.promoCode);
-      setPromoNotice({ type: 'success', message: result.message });
-      if (result.finalPrice === 0 && charityPrice === 0) {
-        setPaymentMethod('promocode');
+    try {
+      const resp = await fetch('/api/check-promo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: promoInput.trim(),
+          eventId: event.id,
+          distanceId: selectedDistance?.id,
+          wantsEngraving: medalEngraving,
+          wantsPasta: pastaParty
+        })
+      });
+      const result = await resp.json();
+      if (result.valid && result.promoCode) {
+        setAppliedPromo(result.promoCode);
+        setPromoNotice({ type: 'success', message: result.message });
+        if (result.finalSlotAmount === 0 && charityPrice === 0) {
+          setPaymentMethod('promocode');
+        }
+      } else {
+        setPromoNotice({ type: 'error', message: result.message || 'Промокод не найден или неактивен' });
       }
-    } else {
-      setPromoNotice({ type: 'error', message: result.message });
+    } catch {
+      setPromoNotice({ type: 'error', message: 'Ошибка проверки промокода на сервере' });
     }
   };
 

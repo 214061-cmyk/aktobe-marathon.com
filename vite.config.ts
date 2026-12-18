@@ -9,6 +9,7 @@ function localApiPlugin() {
     '/api/send-email': './api/send-email.js',
     '/api/public-participants': './api/public-participants.js',
     '/api/register': './api/register.js',
+    '/api/check-promo': './api/check-promo.js',
     '/api/admin': './api/admin.js',
   };
 
