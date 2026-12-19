@@ -840,7 +840,18 @@ class MarathonStorage {
         email: cleanEmail
       };
       this.persist();
-      return this.subscribers[existingIndex];
+      const updated = this.subscribers[existingIndex];
+      this.callAdminApi('upsert_subscriber', {
+        id: updated.id,
+        email: updated.email,
+        full_name: updated.fullName || updated.name || '',
+        first_name: updated.firstName || updated.name || '',
+        phone: updated.phone || '',
+        city: updated.city || 'Актобе',
+        source: updated.source || 'website',
+        status: (updated.active ?? (updated.status === 'active')) ? 'active' : 'unsubscribed'
+      });
+      return updated;
     }
 
     const newContact: NewsletterContact = {
@@ -851,6 +862,17 @@ class MarathonStorage {
     };
     this.subscribers.unshift(newContact);
     this.persist();
+    this.callAdminApi('upsert_subscriber', {
+      id: newContact.id,
+      email: newContact.email,
+      full_name: newContact.fullName || newContact.name || '',
+      first_name: newContact.firstName || newContact.name || '',
+      phone: newContact.phone || '',
+      city: newContact.city || 'Актобе',
+      source: newContact.source || 'website',
+      status: (newContact.active ?? true) ? 'active' : 'unsubscribed',
+      subscribed_at: newContact.createdAt
+    });
     return newContact;
   }
 
@@ -896,6 +918,7 @@ class MarathonStorage {
   public deleteSubscriber(id: string): void {
     this.subscribers = this.subscribers.filter(s => s.id !== id);
     this.persist();
+    this.callAdminApi('delete_subscriber', { id });
   }
 
   public clearSubscribers(): void {

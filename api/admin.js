@@ -1,5 +1,24 @@
 import { verifyAdminRequest } from './_supabaseAdmin.js';
 
+async function fetchAllRows(client, table, orderCol) {
+  const pageSize = 1000;
+  let from = 0;
+  const all = [];
+  while (true) {
+    let query = client.from(table).select('*').range(from, from + pageSize - 1);
+    if (orderCol) {
+      query = query.order(orderCol, { ascending: false });
+    }
+    const { data, error } = await query;
+    if (error) return { data: all, error };
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+  return { data: all, error: null };
+}
+
 export default async function handler(req, res) {
   const auth = await verifyAdminRequest(req);
   if (auth.status !== 200) {
@@ -19,9 +38,9 @@ export default async function handler(req, res) {
 
       if (resource === 'dashboard') {
         const [partsRes, subsRes, blRes, promoRes] = await Promise.all([
-          adminClient.from('participants').select('*').order('registration_date', { ascending: false }),
-          adminClient.from('subscribers').select('*').order('subscribed_at', { ascending: false }),
-          adminClient.from('blacklist').select('*').order('blocked_at', { ascending: false }),
+          fetchAllRows(adminClient, 'participants', 'registration_date'),
+          fetchAllRows(adminClient, 'subscribers', 'subscribed_at'),
+          fetchAllRows(adminClient, 'blacklist', 'blocked_at'),
           adminClient.from('promocodes').select('*')
         ]);
 
