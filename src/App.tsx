@@ -14,12 +14,14 @@ import { Footer } from './components/Layout/Footer';
 import { RegistrationModal } from './components/Registration/RegistrationModal';
 import { AdminPanel } from './components/Admin/AdminPanel';
 import { AdminLogin } from './components/Admin/AdminLogin';
+import { ExpoPortal } from './components/Expo/ExpoPortal';
 import { DocumentModal } from './components/Legal/DocumentModal';
 import { OffSeasonView } from './components/OffSeason/OffSeasonView';
 import { Trophy } from 'lucide-react';
 
 export function App() {
   const [isAdminView, setIsAdminView] = useState(false);
+  const [isExpoView, setIsExpoView] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [activeEventId, setActiveEventId] = useState('aktobe-2026');
   const [events, setEvents] = useState<MarathonEvent[]>([]);
@@ -101,16 +103,22 @@ export function App() {
         })
       : null;
 
-    // Open admin login view only on #admin or ?admin=1 or recovery redirect
+    // Open admin login view only on #admin or ?admin=1 or recovery redirect; #expo / #checkin opens volunteer Expo portal
     const checkHashRoute = () => {
       const hash = (window.location.hash || '').toLowerCase();
       const params = new URLSearchParams(window.location.search);
+      if (hash === '#expo' || hash.startsWith('#expo?') || hash === '#checkin' || params.get('expo') === '1') {
+        setIsExpoView(true);
+        setIsAdminView(false);
+        return;
+      }
       if (
         hash === '#admin' ||
         hash.startsWith('#admin?') ||
         hash.includes('type=recovery') ||
         params.get('admin') === '1'
       ) {
+        setIsExpoView(false);
         setIsAdminView(true);
       }
     };
@@ -136,6 +144,7 @@ export function App() {
       window.history.pushState(null, '', window.location.pathname);
     }
     setIsAdminView(false);
+    setIsExpoView(false);
   };
 
   const handleLoginSuccess = async () => {
@@ -162,6 +171,11 @@ export function App() {
   const activeEvent = isAdminView
     ? (events.find(e => e.id === activeEventId) || events[0])
     : (publicEvents.find(e => e.id === activeEventId) || publicEvents[0]);
+
+  // Separate Volunteer Expo Check-In Portal (#expo)
+  if (isExpoView) {
+    return <ExpoPortal onBackToSite={handleBackToSite} />;
+  }
 
   // Admin View: If user requested admin, check if authenticated
   if (isAdminView) {

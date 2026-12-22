@@ -1,4 +1,4 @@
-import type { MarathonEvent, Participant, PublicParticipant, RaceResult, Distance, DocumentKey, LegalDocument, NewsletterContact, EmailTemplate, EmailServerConfig, PromoCode, BlacklistEntry } from '../types/marathon';
+import type { MarathonEvent, Participant, PublicParticipant, RaceResult, Distance, DocumentKey, LegalDocument, NewsletterContact, EmailTemplate, EmailServerConfig, PromoCode, BlacklistEntry, ExpoVolunteer, ExpoCheckinLog } from '../types/marathon';
 import { INITIAL_EVENTS, INITIAL_RESULTS, INITIAL_LEGAL_DOCUMENTS, DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_SERVER_CONFIG } from '../data/initialData';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import * as XLSX from 'xlsx';
@@ -135,7 +135,9 @@ function dbToParticipant(row: any): Participant {
     promocodeUsed: row.promocode_used || row.promocodeUsed,
     discountAmount: row.discount_amount || row.discountAmount || 0,
     registrationDate: row.registration_date || row.registrationDate,
-    checkedInExpo: row.checked_in_expo ?? row.checkedInExpo
+    checkedInExpo: row.checked_in_expo ?? row.checkedInExpo,
+    checkedInTime: row.checked_in_time || row.checkedInTime,
+    checkedInBy: row.checked_in_by || row.checkedInBy
   };
 }
 
@@ -150,6 +152,8 @@ class MarathonStorage {
   private emailServerConfig: EmailServerConfig = DEFAULT_EMAIL_SERVER_CONFIG;
   private promoCodes: PromoCode[] = [];
   private blacklist: BlacklistEntry[] = [];
+  private volunteers: ExpoVolunteer[] = [];
+  private expoLogs: ExpoCheckinLog[] = [];
   private isSyncing = false;
   private realtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -991,6 +995,21 @@ class MarathonStorage {
     return this.promoCodes.find(p => p.code.toUpperCase() === code);
   }
 
+  private promoToDb(p: PromoCode) {
+    return {
+      id: p.id,
+      code: p.code.trim().toUpperCase(),
+      discount_type: p.discountType,
+      discount_value: Number(p.discountValue || 0),
+      event_id: p.eventId || null,
+      max_uses: p.maxUses ?? null,
+      used_count: Number(p.usedCount || 0),
+      active: Boolean(p.active),
+      description: p.description || '',
+      created_at: p.createdAt || new Date().toISOString()
+    };
+  }
+
   public savePromoCode(promo: PromoCode): void {
     const cleanCode = promo.code.trim().toUpperCase();
     const idx = this.promoCodes.findIndex(p => p.id === promo.id || p.code.toUpperCase() === cleanCode);
@@ -1005,18 +1024,22 @@ class MarathonStorage {
       this.promoCodes.unshift(updated);
     }
     this.persist();
+    this.callAdminApi('upsert_promocode', this.promoToDb(updated));
   }
 
   public deletePromoCode(id: string): void {
     this.promoCodes = this.promoCodes.filter(p => p.id !== id);
     this.persist();
+    this.callAdminApi('delete_promocode', { id });
   }
 
   public togglePromoCodeActive(id: string): void {
     const idx = this.promoCodes.findIndex(p => p.id === id);
     if (idx >= 0) {
       this.promoCodes[idx].active = !this.promoCodes[idx].active;
+      const updated = this.promoCodes[idx];
       this.persist();
+      this.callAdminApi('upsert_promocode', this.promoToDb(updated));
     }
   }
 
@@ -1244,6 +1267,19 @@ class MarathonStorage {
     return [...this.blacklist];
   }
 
+  private blacklistToDb(b: BlacklistEntry) {
+    return {
+      id: b.id,
+      full_name: b.fullName || `${b.lastName || ''} ${b.firstName || ''}`.trim(),
+      email: (b.email || '').trim().toLowerCase() || null,
+      phone: b.phone || null,
+      birth_date: b.birthDate || null,
+      reason: b.reason || '',
+      public_message: b.publicMessage || '',
+      blocked_at: b.createdAt || new Date().toISOString()
+    };
+  }
+
   public addToBlacklist(entry: Omit<BlacklistEntry, 'id' | 'createdAt' | 'normalizedPhone'>): BlacklistEntry {
     const cleanPhone = this.cleanPhoneDigits(entry.phone);
     const newEntry: BlacklistEntry = {
@@ -1254,6 +1290,7 @@ class MarathonStorage {
     };
     this.blacklist.unshift(newEntry);
     this.persist();
+    this.callAdminApi('upsert_blacklist', this.blacklistToDb(newEntry));
     return newEntry;
   }
 
@@ -1266,6 +1303,7 @@ class MarathonStorage {
         normalizedPhone: cleanPhone
       };
       this.persist();
+      this.callAdminApi('upsert_blacklist', this.blacklistToDb(this.blacklist[idx]));
     }
     return entry;
   }
@@ -1273,6 +1311,7 @@ class MarathonStorage {
   public removeFromBlacklist(id: string): void {
     this.blacklist = this.blacklist.filter(b => b.id !== id);
     this.persist();
+    this.callAdminApi('delete_blacklist', { id });
   }
 
   public checkBlacklist(data: {
@@ -1455,17 +1494,27 @@ class MarathonStorage {
         }));
       }
       if (Array.isArray(data.blacklist)) {
-        this.blacklist = data.blacklist.map((row: any) => ({
-          id: row.id,
-          fullName: row.full_name || row.fullName || '',
-          email: row.email || '',
-          phone: row.phone || '',
-          normalizedPhone: (row.phone || '').replace(/\D/g, ''),
-          birthDate: row.birth_date || row.birthDate || '',
-          reason: row.reason || '',
-          publicMessage: row.public_message || row.publicMessage || '',
-          createdAt: row.blocked_at || row.createdAt || new Date().toISOString()
-        }));
+        this.blacklist = data.blacklist.map((row: any) => {
+          const fullName = String(row.full_name || row.fullName || '').trim();
+          const nameParts = fullName.split(/\s+/).filter(Boolean);
+          const blockedUntil = row.blocked_until || row.blockedUntil || '';
+          return {
+            id: row.id,
+            fullName,
+            lastName: row.last_name || row.lastName || nameParts[0] || '',
+            firstName: row.first_name || row.firstName || nameParts.slice(1).join(' ') || nameParts[0] || '',
+            email: row.email || '',
+            phone: row.phone || '',
+            normalizedPhone: (row.phone || '').replace(/\D/g, ''),
+            birthDate: row.birth_date || row.birthDate || '',
+            reason: row.reason || '',
+            publicMessage: row.public_message || row.publicMessage || '',
+            isPermanent: row.is_permanent ?? !blockedUntil,
+            blockedUntil: blockedUntil || undefined,
+            active: row.active ?? true,
+            createdAt: row.blocked_at || row.createdAt || new Date().toISOString()
+          };
+        });
       }
       if (Array.isArray(data.promocodes)) {
         this.promoCodes = data.promocodes.map((row: any) => ({
@@ -1480,10 +1529,110 @@ class MarathonStorage {
           description: row.description || ''
         }));
       }
+      if (Array.isArray(data.volunteers)) {
+        this.volunteers = data.volunteers.map((row: any) => ({
+          id: row.id,
+          username: row.username,
+          displayName: row.display_name || row.displayName || row.username,
+          active: Boolean(row.active),
+          createdAt: row.created_at || row.createdAt || ''
+        }));
+      }
+      if (Array.isArray(data.expoLogs)) {
+        this.expoLogs = data.expoLogs.map((row: any) => ({
+          id: row.id,
+          eventId: row.event_id || row.eventId || '',
+          participantId: row.participant_id || row.participantId || '',
+          bibNumber: row.bib_number || row.bibNumber || '',
+          participantName: row.participant_name || row.participantName || '',
+          distanceName: row.distance_name || row.distanceName || '',
+          volunteerUsername: row.volunteer_username || row.volunteerUsername || '',
+          action: row.action === 'unchecked' ? 'unchecked' : 'checked_in',
+          createdAt: row.created_at || row.createdAt || ''
+        }));
+      }
       window.dispatchEvent(new Event('marathon-storage-update'));
       return true;
     } catch {
       return false;
+    }
+  }
+
+  public getExpoVolunteers(): ExpoVolunteer[] {
+    return [...this.volunteers];
+  }
+
+  public getExpoLogs(): ExpoCheckinLog[] {
+    return [...this.expoLogs];
+  }
+
+  public async createExpoVolunteer(input: { username: string; displayName: string; password: string }): Promise<{ success: boolean; error?: string }> {
+    if (!supabase) return { success: false, error: 'Supabase не настроен' };
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) return { success: false, error: 'Нет активной сессии администратора' };
+      const resp = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'create_volunteer', payload: input })
+      });
+      const resData = await resp.json();
+      if (!resp.ok || !resData?.success) {
+        return { success: false, error: resData?.error || 'Не удалось создать волонтёра' };
+      }
+      if (resData.volunteer) {
+        this.volunteers.push(resData.volunteer);
+        window.dispatchEvent(new Event('marathon-storage-update'));
+      }
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Ошибка сети' };
+    }
+  }
+
+  public async updateExpoVolunteer(id: string, updates: { displayName?: string; active?: boolean; password?: string }): Promise<{ success: boolean; error?: string }> {
+    if (!supabase) return { success: false, error: 'Supabase не настроен' };
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) return { success: false, error: 'Нет активной сессии администратора' };
+      const resp = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'update_volunteer', payload: { id, ...updates } })
+      });
+      const resData = await resp.json();
+      if (!resp.ok || !resData?.success) {
+        return { success: false, error: resData?.error || 'Ошибка обновления' };
+      }
+      this.volunteers = this.volunteers.map(v =>
+        v.id === id
+          ? {
+              ...v,
+              ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
+              ...(updates.active !== undefined ? { active: updates.active } : {})
+            }
+          : v
+      );
+      window.dispatchEvent(new Event('marathon-storage-update'));
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Ошибка сети' };
+    }
+  }
+
+  public async deleteExpoVolunteer(id: string): Promise<void> {
+    this.volunteers = this.volunteers.filter(v => v.id !== id);
+    window.dispatchEvent(new Event('marathon-storage-update'));
+    await this.callAdminApi('delete_volunteer', { id });
+  }
+
+  public async refreshAdminDashboard(): Promise<void> {
+    if (!supabase) return;
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) {
+      await this.loadAdminDashboardData(data.session.access_token);
     }
   }
 
@@ -1492,6 +1641,8 @@ class MarathonStorage {
     this.subscribers = [];
     this.blacklist = [];
     this.promoCodes = [];
+    this.volunteers = [];
+    this.expoLogs = [];
     window.dispatchEvent(new Event('marathon-storage-update'));
   }
 }

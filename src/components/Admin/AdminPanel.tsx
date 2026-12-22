@@ -3,6 +3,7 @@ import type { MarathonEvent, Distance, Participant, AgeCategory, Sponsor, EventO
 import { DocumentsManager } from './DocumentsManager';
 import { NewsletterManager } from './NewsletterManager';
 import { PromoCodesManager } from './PromoCodesManager';
+import { ExpoVolunteersManager } from './ExpoVolunteersManager';
 import { DocumentModal } from '../Legal/DocumentModal';
 import { marathonStorage } from '../../services/marathonStorage';
 import { supabase } from '../../services/supabaseClient';
@@ -3016,8 +3017,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           {/* TAB 5: EXPO CHECK-IN SCANNER */}
           {activeTab === 'expo' && (
-            <div className="space-y-6">
-              <div className="max-w-xl mx-auto text-center space-y-2">
+            <div className="space-y-8">
+              <ExpoVolunteersManager
+                volunteers={marathonStorage.getExpoVolunteers()}
+                logs={marathonStorage.getExpoLogs()}
+                onRefresh={refreshData}
+              />
+
+              <div className="max-w-xl mx-auto text-center space-y-2 pt-4 border-t border-zinc-800">
                 <div className="w-12 h-12 bg-cyan-500/10 text-cyan-400 rounded-2xl flex items-center justify-center mx-auto border border-cyan-500/30">
                   <QrCode className="w-6 h-6" />
                 </div>

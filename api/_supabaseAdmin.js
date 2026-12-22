@@ -1,4 +1,73 @@
 import { createClient } from '@supabase/supabase-js';
+import crypto from 'node:crypto';
+
+export function hashVolunteerPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyVolunteerPassword(password, storedHash) {
+  if (!storedHash || !String(storedHash).startsWith('scrypt$')) return false;
+  const parts = String(storedHash).split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, originalHex] = parts;
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const original = Buffer.from(originalHex, 'hex');
+  if (derived.length !== original.length) return false;
+  return crypto.timingSafeEqual(derived, original);
+}
+
+function getExpoTokenSecret() {
+  return (
+    process.env.EXPO_TOKEN_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    'aktobe-expo-local-dev-secret'
+  );
+}
+
+export function signVolunteerToken(volunteer) {
+  const payload = {
+    id: volunteer.id,
+    username: volunteer.username,
+    displayName: volunteer.display_name || volunteer.username,
+    exp: Date.now() + 24 * 60 * 60 * 1000
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getExpoTokenSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+export function verifyVolunteerToken(req) {
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const token = String(authHeader).startsWith('Bearer ')
+    ? String(authHeader).slice(7).trim()
+    : '';
+  if (!token || !token.includes('.')) {
+    return { status: 401, error: 'Требуется авторизация волонтёра.' };
+  }
+  const [payloadB64, sig] = token.split('.');
+  const expectedSig = crypto
+    .createHmac('sha256', getExpoTokenSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return { status: 401, error: 'Недействительный токен волонтёра.' };
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!payload?.username || !payload?.exp || payload.exp < Date.now()) {
+      return { status: 401, error: 'Сессия волонтёра истекла. Войдите снова.' };
+    }
+    return { status: 200, volunteer: payload };
+  } catch {
+    return { status: 401, error: 'Некорректный токен сессии.' };
+  }
+}
 
 export function getSupabaseEnv() {
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();

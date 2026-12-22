@@ -621,7 +621,7 @@ export const PromoCodesManager: React.FC<PromoCodesManagerProps> = ({ events }) 
                     className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-red-500"
                   >
                     <option value="">Для всех забегов сайта</option>
-                    {events.map(ev => (
+                    {events.filter(ev => ev.status !== 'completed').map(ev => (
                       <option key={ev.id} value={ev.id}>{ev.title} ({ev.city})</option>
                     ))}
                   </select>

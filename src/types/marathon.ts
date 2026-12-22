@@ -153,6 +153,28 @@ export interface Participant {
   discountAmount?: number;
   registrationDate: string;
   checkedInExpo?: boolean;
+  checkedInTime?: string;
+  checkedInBy?: string;
+}
+
+export interface ExpoVolunteer {
+  id: string;
+  username: string;
+  displayName: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ExpoCheckinLog {
+  id: string;
+  eventId: string;
+  participantId: string;
+  bibNumber: string;
+  participantName: string;
+  distanceName: string;
+  volunteerUsername: string;
+  action: 'checked_in' | 'unchecked';
+  createdAt: string;
 }
 
 export interface PublicParticipant {

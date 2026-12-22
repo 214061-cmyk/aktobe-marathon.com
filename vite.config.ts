@@ -13,6 +13,7 @@ function localApiPlugin() {
     '/api/register': 'api/register.js',
     '/api/check-promo': 'api/check-promo.js',
     '/api/admin': 'api/admin.js',
+    '/api/expo': 'api/expo.js',
   };
 
   return {
