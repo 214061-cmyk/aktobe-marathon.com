@@ -51,6 +51,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [club, setClub] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const [regulationAccepted, setRegulationAccepted] = useState(false);
   const [step2Submitted, setStep2Submitted] = useState(false);
   const [assignedBib, setAssignedBib] = useState<string>('');
 
@@ -158,7 +159,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const isEmailValid = emailRegex.test(email.trim());
   const digitsOnly = phone.replace(/\D/g, '');
   const isPhoneValid = digitsOnly.length >= 11;
-  const isStep2Valid = isFirstNameValid && isLastNameValid && isBirthDateValid && isEmailValid && isPhoneValid && consentAccepted;
+  const isStep2Valid = isFirstNameValid && isLastNameValid && isBirthDateValid && isEmailValid && isPhoneValid && consentAccepted && regulationAccepted;
 
   // Price Calculation respecting organizer configuration & Promo Code
   const basePrice = selectedDistance?.price || 0;
@@ -182,6 +183,35 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const finalSlotAmount = Math.max(0, rawSubtotal - discountAmount);
   const totalPrice = finalSlotAmount + charityPrice;
   const isFreeRegistration = (appliedPromo?.discountType === 'free' && charityPrice === 0) || (totalPrice === 0);
+
+  const openDocumentSafely = (key: 'privacy' | 'regulation') => {
+    const doc = marathonStorage.getDocument(key);
+    if (!doc) return;
+    const fileUrl = (doc.fileUrl || '').trim();
+    if (!fileUrl) {
+      alert(`${doc.title}${doc.subtitle ? `\n\n${doc.subtitle}` : ''}`);
+      return;
+    }
+    if (fileUrl.startsWith('data:')) {
+      try {
+        const [meta, b64] = fileUrl.split(',');
+        const mimeMatch = /data:([^;]+);/i.exec(meta || '');
+        const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+        const bin = atob(b64 || '');
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      } catch {
+        alert(`${doc.title}${doc.subtitle ? `\n\n${doc.subtitle}` : ''}`);
+      }
+      return;
+    }
+    window.open(fileUrl, '_blank', 'noopener,noreferrer');
+  };
 
   const handleApplyPromoCode = async () => {
     if (!promoInput.trim()) return;
@@ -294,7 +324,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           charityContribution: optionsConfig.enableCharity ? charityContribution : 0,
           paymentMethod: isFreeRegistration ? 'promocode' : paymentMethod,
           promoCode: appliedPromo ? appliedPromo.code : undefined,
-          consentAccepted
+          consentAccepted,
+          regulationAccepted
         })
       });
 
@@ -787,12 +818,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       href="#privacy"
                       onClick={(e) => {
                         e.preventDefault();
-                        const doc = marathonStorage.getDocument('privacy');
-                        if (doc?.fileUrl) {
-                          window.open(doc.fileUrl, '_blank', 'noopener,noreferrer');
-                        } else if (doc) {
-                          alert(`${doc.title}${doc.subtitle ? `\n\n${doc.subtitle}` : ''}`);
-                        }
+                        openDocumentSafely('privacy');
                       }}
                       className="text-red-600 font-bold underline hover:text-red-700"
                     >
@@ -803,6 +829,40 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 {step2Submitted && !consentAccepted && (
                   <span className="text-[10px] text-red-600 font-bold mt-1.5 block">
                     Необходимо подтвердить согласие на обработку персональных данных
+                  </span>
+                )}
+              </div>
+
+              <div className={`p-3.5 rounded-2xl border ${
+                step2Submitted && !regulationAccepted
+                  ? 'border-red-500 bg-red-50/40'
+                  : 'border-slate-200 bg-slate-50'
+              }`}>
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-700 leading-relaxed">
+                  <input
+                    type="checkbox"
+                    checked={regulationAccepted}
+                    onChange={(e) => setRegulationAccepted(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-500 shrink-0"
+                  />
+                  <span>
+                    Я ознакомлен(а) и согласен(на) с условиями{' '}
+                    <a
+                      href="#regulation"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openDocumentSafely('regulation');
+                      }}
+                      className="text-red-600 font-bold underline hover:text-red-700"
+                    >
+                      Положения о проведении соревнования
+                    </a>{' '}
+                    и требованиями допуска к старту. *
+                  </span>
+                </label>
+                {step2Submitted && !regulationAccepted && (
+                  <span className="text-[10px] text-red-600 font-bold mt-1.5 block">
+                    Необходимо подтвердить ознакомление с Положением о соревновании
                   </span>
                 )}
               </div>

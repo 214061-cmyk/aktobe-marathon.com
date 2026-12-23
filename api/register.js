@@ -62,13 +62,21 @@ export default async function handler(req, res) {
       charityContribution,
       paymentMethod,
       promoCode,
-      consentAccepted
+      consentAccepted,
+      regulationAccepted
     } = body;
 
     if (!consentAccepted) {
       return res.status(400).json({
         success: false,
         error: 'Необходимо согласие на обработку персональных данных.'
+      });
+    }
+
+    if (!regulationAccepted) {
+      return res.status(400).json({
+        success: false,
+        error: 'Необходимо подтвердить ознакомление с Положением о соревновании.'
       });
     }
 
