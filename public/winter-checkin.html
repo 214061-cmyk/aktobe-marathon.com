@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Check-in Выдача пакетов — STAY YOUNG 2027 (Supabase Live)</title>
+  <script src="winter-checkin-data.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #060d19;
+      color: #f1f5f9;
+      min-height: 100vh;
+      padding-bottom: 60px;
+    }
+
+    /* Volunteer PIN Gate */
+    .pin-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: radial-gradient(circle at 50% 20%, #0f2942 0%, #050b14 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .pin-gate.hidden { display: none; }
+    .pin-card {
+      width: 100%;
+      max-width: 390px;
+      background: #0f172a;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 24px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.7);
+    }
+    .pin-card h2 { font-size: 20px; margin-bottom: 6px; color: #fff; }
+    .pin-card p { font-size: 13px; color: #94a3b8; margin-bottom: 18px; line-height: 1.45; }
+    .pin-card input {
+      width: 100%;
+      background: #070f1e;
+      border: 1.5px solid #334155;
+      color: #fff;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 15px;
+      margin-bottom: 10px;
+      outline: none;
+    }
+    .pin-card input:focus { border-color: #38bdf8; }
+    .pin-err { color: #fca5a5; font-size: 12px; min-height: 18px; margin-bottom: 8px; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(10, 18, 34, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+      padding: 12px 16px;
+    }
+    .topbar-inner {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0284c7, #06b6d4);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      box-shadow: 0 4px 14px rgba(6, 182, 212, 0.35);
+    }
+    .brand h1 { font-size: 16px; font-weight: 800; color: #fff; }
+    .sync-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-top: 2px;
+    }
+    .sync-live { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .sync-warn { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .sync-err  { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+
+    .volunteer-box { display: flex; align-items: center; gap: 8px; }
+    .volunteer-box input {
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: #fff;
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      width: 145px;
+    }
+
+    .setup-banner {
+      display: none;
+      max-width: 1100px;
+      margin: 14px auto 0;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .setup-banner.show { display: block; }
+
+    .main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 640px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    .stat-card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .stat-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.7px; }
+    .stat-val { font-size: 26px; font-weight: 800; margin-top: 2px; }
+    .c-blue { color: #38bdf8; }
+    .c-green { color: #34d399; }
+    .c-amber { color: #fbbf24; }
+    .c-purple { color: #c084fc; }
+
+    .action-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+    .search-wrap { flex: 1; min-width: 240px; }
+    .search-wrap input {
+      width: 100%;
+      background: #0f172a;
+      border: 1.5px solid #334155;
+      color: #fff;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 15px;
+      outline: none;
+    }
+    .search-wrap input:focus { border-color: #38bdf8; }
+
+    .btn {
+      border: none;
+      border-radius: 12px;
+      padding: 11px 15px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn:active { transform: scale(0.97); }
+    .btn-qr {
+      background: linear-gradient(135deg, #0284c7, #06b6d4);
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(6, 182, 212, 0.35);
+    }
+    .btn-ghost { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .btn-ghost:hover { background: #334155; }
+    .btn-green { background: #10b981; color: #052e16; }
+    .btn-red { background: #ef4444; color: #fff; }
+    .btn-wa { background: #16a34a; color: #fff; padding: 7px 10px; font-size: 12px; border-radius: 9px; text-decoration: none; font-weight: 700; }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .filter-tab {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      color: #94a3b8;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .filter-tab.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: #38bdf8;
+      color: #7dd3fc;
+    }
+
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .row-card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      transition: border-color 0.2s;
+    }
+    .row-card.done {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.08), #0f172a 55%);
+    }
+    .row-left { display: flex; align-items: center; gap: 12px; min-width: 240px; flex: 1; }
+    .num-badge {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #38bdf8;
+      flex-shrink: 0;
+    }
+    .row-card.done .num-badge { background: #065f46; border-color: #10b981; color: #a7f3d0; }
+    .runner-name { font-size: 15px; font-weight: 700; color: #fff; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .tag-online {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(192, 132, 252, 0.18);
+      border: 1px solid rgba(192, 132, 252, 0.45);
+      color: #d8b4fe;
+      font-weight: 700;
+    }
+    .runner-meta { font-size: 12px; color: #94a3b8; margin-top: 3px; }
+    .checked-note { font-size: 11px; color: #34d399; margin-top: 3px; font-weight: 600; }
+    .row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 9px; }
+
+    /* Modals */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(2, 6, 23, 0.85);
+      backdrop-filter: blur(6px);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: #0f172a;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 22px;
+      padding: 20px;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.7);
+      text-align: center;
+    }
+    .modal h2 { font-size: 20px; margin-bottom: 6px; }
+    #qr-reader { width: 100%; border-radius: 14px; overflow: hidden; margin: 14px 0; background: #000; }
+    .verify-alert { padding: 12px; border-radius: 12px; margin: 12px 0; font-size: 13px; font-weight: 700; }
+    .alert-ok { background: rgba(16, 185, 129, 0.16); border: 1px solid #10b981; color: #6ee7b7; }
+    .alert-dup { background: rgba(239, 68, 68, 0.18); border: 1px solid #ef4444; color: #fca5a5; }
+    .verify-details {
+      text-align: left;
+      background: #070f1e;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 14px;
+      margin: 12px 0 16px;
+      font-size: 14px;
+      line-height: 1.7;
+    }
+    .verify-details strong { color: #7dd3fc; }
+    .modal-btns { display: flex; flex-direction: column; gap: 8px; }
+    .modal-btns .btn { justify-content: center; padding: 13px; font-size: 15px; }
+
+    @media print {
+      body { background: #fff; color: #000; padding: 0; }
+      .pin-gate, .topbar, .setup-banner, .stats-grid, .action-bar, .filters, .row-actions, .modal-backdrop { display: none !important; }
+      .row-card { border: 1px solid #ccc; background: #fff !important; color: #000; padding: 6px 10px; border-radius: 4px; page-break-inside: avoid; }
+      .runner-name, .runner-meta, .num-badge { color: #000 !important; background: #fff !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Volunteer PIN Entry Gate -->
+  <div class="pin-gate" id="pinGate">
+    <div class="pin-card">
+      <div style="font-size:38px; margin-bottom:8px;">❄️</div>
+      <h2>Вход волонтёра • Check-in</h2>
+      <p>Выдача стартовых пакетов «STAY YOUNG 2027».<br>Введите ваше имя и PIN-код выдачи.</p>
+      <input id="gateName" type="text" placeholder="Ваше имя (напр. Айгуль)" />
+      <input id="gatePin" type="password" inputmode="numeric" placeholder="PIN-код (по умолчанию: 2027)" />
+      <div class="pin-err" id="gateErr"></div>
+      <button class="btn btn-qr" style="width:100%; justify-content:center; padding:13px;" id="btnGateLogin">Войти на стойку выдачи</button>
+    </div>
+  </div>
+
+  <div class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-dot">❄️</div>
+        <div>
+          <h1>Check-in Выдача пакетов • STAY YOUNG 2027</h1>
+          <div id="syncBadge" class="sync-badge sync-warn">⏳ Подключение к Supabase...</div>
+        </div>
+      </div>
+      <div class="volunteer-box">
+        <input id="volunteerName" type="text" placeholder="Имя волонтёра..." title="Имя волонтёра для лога выдачи" />
+        <button class="btn btn-sm btn-ghost" id="btnRefresh" title="Обновить из базы">🔄</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="setup-banner" id="setupBanner">
+    ⚠️ <strong>Таблица <code>winter_2027_participants</code> ещё не создана в новой базе Supabase!</strong><br>
+    Откройте ваш проект Supabase → <strong>SQL Editor</strong> → вставьте содержимое файла <code>public/winter_checkin_supabase.sql</code> и нажмите <strong>Run</strong>, затем нажмите кнопку 🔄 сверху. Пока страница работает на локальном кэше.
+  </div>
+
+  <div class="main">
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Всего в базе</div>
+        <div class="stat-val c-blue" id="stTotal">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Выдано пакетов</div>
+        <div class="stat-val c-green" id="stDone">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Осталось выдать</div>
+        <div class="stat-val c-amber" id="stLeft">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Онлайн-участники</div>
+        <div class="stat-val c-purple" id="stOnline">0</div>
+      </div>
+    </div>
+
+    <div class="action-bar">
+      <div class="search-wrap">
+        <input id="searchInput" type="text" placeholder="🔍 Поиск: ФИО, последние 4 цифры телефона, № (1–275) или год рождения..." />
+      </div>
+      <button class="btn btn-qr" id="btnScanQR">📷 Сканировать QR</button>
+      <button class="btn btn-ghost" id="btnImportCsv">📥 Догрузить CSV</button>
+      <button class="btn btn-ghost" id="btnExportCsv">📊 Отчёт Excel</button>
+      <button class="btn btn-ghost" onclick="window.print()">🖨️ Печать</button>
+      <input type="file" id="csvFileInput" accept=".csv,.txt" style="display:none" />
+    </div>
+
+    <div class="filters">
+      <button class="filter-tab active" data-filter="all">Все</button>
+      <button class="filter-tab" data-filter="pending">⏳ Не выдано</button>
+      <button class="filter-tab" data-filter="done">✅ Выдано</button>
+      <button class="filter-tab" data-filter="online">🌐 Онлайн</button>
+      <a class="filter-tab" href="winter-pass.html" target="_blank" style="text-decoration:none; margin-left:auto; border-color:#0284c7; color:#38bdf8;">🎫 Страница QR для участников ↗</a>
+    </div>
+
+    <div class="list" id="runnerList"></div>
+  </div>
+
+  <!-- QR Camera Scanner Modal -->
+  <div class="modal-backdrop" id="scannerModal">
+    <div class="modal">
+      <h2>📷 Сканирование QR-пропуска</h2>
+      <p style="font-size:13px; color:#94a3b8;">Наведите камеру на QR-код участника (<code>AK2027-XXX</code>)</p>
+      <div id="qr-reader"></div>
+      <div class="modal-btns">
+        <button class="btn btn-ghost" id="btnCloseScanner">Закрыть камеру</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Participant Check-in Verification Modal -->
+  <div class="modal-backdrop" id="verifyModal">
+    <div class="modal">
+      <h2 id="vTitle">Участник №001</h2>
+      <div id="vAlert" class="verify-alert alert-ok">Готов к выдаче стартового пакета</div>
+      <div class="verify-details" id="vDetails"></div>
+      <div class="modal-btns" id="vActions"></div>
+    </div>
+  </div>
+
+  <!-- Single Participant QR Preview Modal -->
+  <div class="modal-backdrop" id="qrPreviewModal">
+    <div class="modal">
+      <h2 id="qpName">QR-пропуск</h2>
+      <p id="qpSub" style="font-size:13px; color:#94a3b8; margin-bottom:14px;"></p>
+      <div style="background:#fff; padding:16px; border-radius:16px; display:inline-block; margin-bottom:14px;">
+        <div id="qpCanvas"></div>
+        <div id="qpCode" style="color:#0f172a; font-family:monospace; font-weight:800; font-size:16px; margin-top:8px;"></div>
+      </div>
+      <div class="modal-btns">
+        <button class="btn btn-ghost" onclick="closeModal('qrPreviewModal')">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Dedicated standalone Supabase project for Winter Run 2027 Check-in
+    const SUPABASE_URL = 'https://zagbaxnmuleifbsmdrll.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_BpiFx783_J9_HM2HcxfbJA_ArTx2fru';
+    const TABLE_PARTICIPANTS = 'winter_2027_participants';
+    const TABLE_LOGS = 'winter_2027_logs';
+    const VOLUNTEER_PIN = '2027';
+
+    const CACHE_KEY = 'aqtobe_winter_2027_cloud_cache_v2';
+    const VOLUNTEER_KEY = 'aqtobe_winter_2027_volunteer_name';
+    const AUTH_KEY = 'aqtobe_winter_2027_pin_ok';
+
+    const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+    let participants = [];
+    let isCloudReady = false;
+    let currentFilter = 'all';
+    let html5Qr = null;
+    let isSaving = false;
+
+    function pad3(n) { return String(n).padStart(3, '0'); }
+    function digitsOnly(s) { return String(s || '').replace(/\D/g, ''); }
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+    function formatTime(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + ', ' + d.toLocaleDateString('ru-RU');
+    }
+
+    function setSyncStatus(mode, text) {
+      const el = document.getElementById('syncBadge');
+      el.className = 'sync-badge ' + (mode === 'live' ? 'sync-live' : mode === 'err' ? 'sync-err' : 'sync-warn');
+      el.textContent = text;
+    }
+
+    function initPinGate() {
+      const gate = document.getElementById('pinGate');
+      const savedName = localStorage.getItem(VOLUNTEER_KEY) || '';
+      document.getElementById('gateName').value = savedName;
+      document.getElementById('volunteerName').value = savedName || 'Волонтёр 1';
+
+      if (localStorage.getItem(AUTH_KEY) === '1') {
+        gate.classList.add('hidden');
+      }
+
+      document.getElementById('btnGateLogin').addEventListener('click', () => {
+        const pin = document.getElementById('gatePin').value.trim();
+        const vName = document.getElementById('gateName').value.trim() || 'Волонтёр 1';
+        if (pin !== VOLUNTEER_PIN) {
+          document.getElementById('gateErr').textContent = 'Неверный PIN-код. Попробуйте ещё раз.';
+          return;
+        }
+        localStorage.setItem(AUTH_KEY, '1');
+        localStorage.setItem(VOLUNTEER_KEY, vName);
+        document.getElementById('volunteerName').value = vName;
+        gate.classList.add('hidden');
+      });
+
+      document.getElementById('gatePin').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') document.getElementById('btnGateLogin').click();
+      });
+
+      document.getElementById('volunteerName').addEventListener('input', (e) => {
+        localStorage.setItem(VOLUNTEER_KEY, e.target.value.trim() || 'Волонтёр');
+      });
+    }
+
+    function getVolunteer() {
+      return (document.getElementById('volunteerName').value || 'Волонтёр').trim();
+    }
+
+    function loadLocalFallback() {
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+        if (Array.isArray(cached) && cached.length > 0) {
+          participants = cached.sort((a, b) => a.id - b.id);
+          return;
+        }
+      } catch {}
+      participants = (window.WINTER_2027_PARTICIPANTS || []).map(p => ({
+        ...p,
+        is_online: false,
+        checked_in: false,
+        checked_in_at: null,
+        checked_in_by: null
+      })).sort((a, b) => a.id - b.id);
+    }
+
+    function saveLocalCache() {
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(participants)); } catch {}
+    }
+
+    async function loadFromSupabase() {
+      if (!sb) {
+        setSyncStatus('err', '🔴 SDK Supabase не загружен (офлайн)');
+        return;
+      }
+      setSyncStatus('warn', '⏳ Синхронизация с Supabase...');
+      try {
+        const { data, error } = await sb
+          .from(TABLE_PARTICIPANTS)
+          .select('*')
+          .order('id', { ascending: true });
+
+        if (error) {
+          console.error('Supabase load error:', error);
+          isCloudReady = false;
+          document.getElementById('setupBanner').classList.add('show');
+          setSyncStatus('warn', '🟠 Нужен SQL-запуск в Supabase (локальный режим)');
+          return;
+        }
+
+        document.getElementById('setupBanner').classList.remove('show');
+        isCloudReady = true;
+
+        if (data && data.length > 0) {
+          participants = data;
+          saveLocalCache();
+          renderList();
+          setSyncStatus('live', `🟢 Supabase Live • ${data.length} уч.`);
+        } else {
+          // Table exists but is empty -> auto-seed from local JS list
+          const seedRows = (window.WINTER_2027_PARTICIPANTS || []).map(p => ({
+            id: p.id, name: p.name, dob: p.dob, phone: p.phone, email: p.email, gender: p.gender, city: p.city
+          }));
+          const { error: seedErr } = await sb.from(TABLE_PARTICIPANTS).upsert(seedRows, { onConflict: 'id', ignoreDuplicates: true });
+          if (!seedErr) {
+            await loadFromSupabase();
+          }
+        }
+      } catch (err) {
+        console.error(err);
+        setSyncStatus('err', '🔴 Нет сети — работа на локальном кэше');
+      }
+    }
+
+    function subscribeRealtime() {
+      if (!sb) return;
+      sb.channel('winter-2027-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: TABLE_PARTICIPANTS }, (payload) => {
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const row = payload.new;
+            const idx = participants.findIndex(p => p.id === row.id);
+            if (idx >= 0) participants[idx] = row;
+            else participants.push(row);
+            participants.sort((a, b) => a.id - b.id);
+            saveLocalCache();
+            renderList();
+          } else if (payload.eventType === 'DELETE') {
+            participants = participants.filter(p => p.id !== payload.old.id);
+            saveLocalCache();
+            renderList();
+          }
+        })
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && isCloudReady) {
+            setSyncStatus('live', `🟢 Supabase Realtime • ${participants.length} уч.`);
+          }
+        });
+    }
+
+    function updateStats() {
+      const total = participants.length;
+      let done = 0, online = 0;
+      participants.forEach(p => {
+        if (p.checked_in) done++;
+        if (p.is_online) online++;
+      });
+      document.getElementById('stTotal').textContent = total;
+      document.getElementById('stDone').textContent = done;
+      document.getElementById('stLeft').textContent = total - done;
+      document.getElementById('stOnline').textContent = online;
+    }
+
+    function renderList() {
+      updateStats();
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const qd = digitsOnly(q);
+
+      const filtered = participants.filter(p => {
+        if (currentFilter === 'done' && !p.checked_in) return false;
+        if (currentFilter === 'pending' && p.checked_in) return false;
+        if (currentFilter === 'online' && !p.is_online) return false;
+        if (!q) return true;
+
+        const code = `ak2027-${pad3(p.id)}`;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          String(p.id) === q ||
+          code.includes(q) ||
+          (p.dob && p.dob.includes(q)) ||
+          (p.city && p.city.toLowerCase().includes(q)) ||
+          (qd.length >= 2 && digitsOnly(p.phone).includes(qd))
+        );
+      });
+
+      const container = document.getElementById('runnerList');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div style="text-align:center; padding:40px; color:#64748b;">Никого не найдено по запросу «${escapeHtml(q)}»</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(p => {
+        const code = `AK2027-${pad3(p.id)}`;
+        const cleanPhone = digitsOnly(p.phone);
+        const waMsg = encodeURIComponent(
+          `Здравствуйте, ${p.name}! Вы зарегистрированы на новогодний забег «STAY YOUNG» (01.01.2027, Актобе, Триатлон Парк).\nВаш номер участника: #${pad3(p.id)} (код ${code}).\nСбор в 09:50, старт в 10:00. На выдаче стартового пакета покажите это сообщение и удостоверение личности!`
+        );
+        const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone.length === 10 ? '7' + cleanPhone : cleanPhone}?text=${waMsg}` : '#';
+
+        return `
+          <div class="row-card ${p.checked_in ? 'done' : ''}">
+            <div class="row-left">
+              <div class="num-badge">#${pad3(p.id)}</div>
+              <div>
+                <div class="runner-name">
+                  ${escapeHtml(p.name)}
+                  ${p.is_online ? '<span class="tag-online">🌐 ОНЛАЙН</span>' : ''}
+                </div>
+                <div class="runner-meta">
+                  📅 ${escapeHtml(p.dob)} • 📱 +${escapeHtml(cleanPhone)} • 📍 ${escapeHtml(p.city || 'Актобе')}
+                </div>
+                ${p.checked_in ? `<div class="checked-note">✅ Выдан: ${escapeHtml(formatTime(p.checked_in_at))} (${escapeHtml(p.checked_in_by || 'Волонтёр')})</div>` : ''}
+              </div>
+            </div>
+            <div class="row-actions">
+              <button class="btn btn-sm btn-ghost" onclick="toggleOnline(${p.id})" title="Отметить как онлайн-участника">🌐</button>
+              <button class="btn btn-sm btn-ghost" onclick="showQrPreview(${p.id})" title="Показать QR-код">QR</button>
+              ${cleanPhone.length >= 10 ? `<a class="btn-wa" href="${waUrl}" target="_blank" rel="noopener">WA</a>` : ''}
+              ${
+                p.checked_in
+                  ? `<button class="btn btn-sm btn-ghost" onclick="openVerifyModal(${p.id})">✅ Выдано</button>`
+                  : `<button class="btn btn-sm btn-green" onclick="openVerifyModal(${p.id})">Выдать пакет</button>`
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.toggleOnline = async function(id) {
+      const p = participants.find(x => x.id === id);
+      if (!p) return;
+      const nextOnline = !p.is_online;
+      p.is_online = nextOnline;
+      saveLocalCache();
+      renderList();
+
+      if (sb && isCloudReady) {
+        const { error } = await sb.from(TABLE_PARTICIPANTS).update({ is_online: nextOnline }).eq('id', id);
+        if (!error) {
+          await sb.from(TABLE_LOGS).insert({
+            participant_id: id,
+            participant_name: p.name,
+            action: nextOnline ? 'online_on' : 'online_off',
+            volunteer_name: getVolunteer()
+          });
+        }
+      }
+    };
+
+    window.setCheckedIn = async function(id, done) {
+      if (isSaving) return;
+      const p = participants.find(x => x.id === id);
+      if (!p) return;
+      isSaving = true;
+
+      const nowIso = done ? new Date().toISOString() : null;
+      const by = done ? getVolunteer() : null;
+
+      // Optimistic local update
+      p.checked_in = done;
+      p.checked_in_at = nowIso;
+      p.checked_in_by = by;
+      saveLocalCache();
+      closeModal('verifyModal');
+      renderList();
+
+      if (sb && isCloudReady) {
+        try {
+          const { error } = await sb
+            .from(TABLE_PARTICIPANTS)
+            .update({ checked_in: done, checked_in_at: nowIso, checked_in_by: by })
+            .eq('id', id);
+          if (error) {
+            alert('Ошибка сохранения в Supabase: ' + error.message);
+          } else {
+            await sb.from(TABLE_LOGS).insert({
+              participant_id: id,
+              participant_name: p.name,
+              action: done ? 'checked_in' : 'unchecked',
+              volunteer_name: getVolunteer()
+            });
+          }
+        } catch (err) {
+          alert('Сеть недоступна — отметка сохранена локально. Обновите позже.');
+        }
+      }
+      isSaving = false;
+    };
+
+    window.openVerifyModal = async function(id) {
+      // Pull fresh single row from Supabase to prevent race condition between two volunteers
+      if (sb && isCloudReady) {
+        try {
+          const { data } = await sb.from(TABLE_PARTICIPANTS).select('*').eq('id', id).maybeSingle();
+          if (data) {
+            const idx = participants.findIndex(x => x.id === id);
+            if (idx >= 0) participants[idx] = data;
+          }
+        } catch {}
+      }
+
+      const p = participants.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById('vTitle').textContent = `Участник № ${pad3(p.id)}`;
+
+      const alertEl = document.getElementById('vAlert');
+      if (p.checked_in) {
+        alertEl.className = 'verify-alert alert-dup';
+        alertEl.textContent = `⚠️ ВНИМАНИЕ! Пакет УЖЕ выдан: ${formatTime(p.checked_in_at)} (${p.checked_in_by || 'Волонтёр'})`;
+      } else {
+        alertEl.className = 'verify-alert alert-ok';
+        alertEl.textContent = `✅ Найден в базе! Сверьте ФИО и дату рождения с удостоверением`;
+      }
+
+      document.getElementById('vDetails').innerHTML = `
+        <div><strong>ФИО:</strong> ${escapeHtml(p.name)}</div>
+        <div><strong>Дата рождения:</strong> ${escapeHtml(p.dob)}</div>
+        <div><strong>Телефон:</strong> +${escapeHtml(digitsOnly(p.phone))}</div>
+        <div><strong>Город / Пол:</strong> ${escapeHtml(p.city || 'Актобе')} / ${p.gender === 'Ж' ? 'Женский' : 'Мужской'}</div>
+        <div><strong>Формат:</strong> ${p.is_online ? '🌐 Онлайн-участник' : '🏃 Офлайн (Триатлон Парк)'}</div>
+      `;
+
+      const actionsEl = document.getElementById('vActions');
+      actionsEl.innerHTML = p.checked_in
+        ? `
+          <button class="btn btn-red" onclick="setCheckedIn(${p.id}, false)">↩️ Отменить выдачу (ошибка)</button>
+          <button class="btn btn-ghost" onclick="closeModal('verifyModal')">Закрыть</button>
+        `
+        : `
+          <button class="btn btn-green" onclick="setCheckedIn(${p.id}, true)">✅ ПОДТВЕРДИТЬ ВЫДАЧУ ПАКЕТА</button>
+          <button class="btn btn-ghost" onclick="closeModal('verifyModal')">Отмена</button>
+        `;
+
+      document.getElementById('verifyModal').classList.add('open');
+    };
+
+    window.showQrPreview = function(id) {
+      const p = participants.find(x => x.id === id);
+      if (!p) return;
+      const code = `AK2027-${pad3(p.id)}`;
+      document.getElementById('qpName').textContent = p.name;
+      document.getElementById('qpSub').textContent = `Участник №${pad3(p.id)} • ${p.dob} • +${digitsOnly(p.phone)}`;
+      document.getElementById('qpCode').textContent = code;
+      const box = document.getElementById('qpCanvas');
+      box.innerHTML = '';
+      new QRCode(box, { text: code, width: 200, height: 200, colorDark: '#0f172a', colorLight: '#ffffff' });
+      document.getElementById('qrPreviewModal').classList.add('open');
+    };
+
+    window.closeModal = function(id) { document.getElementById(id).classList.remove('open'); };
+
+    async function startScanner() {
+      document.getElementById('scannerModal').classList.add('open');
+      try {
+        html5Qr = new Html5Qrcode('qr-reader');
+        await html5Qr.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => {
+            const match = decodedText.match(/(\d{1,4})$/);
+            if (match) {
+              const id = parseInt(match[1], 10);
+              const found = participants.find(p => p.id === id);
+              stopScanner();
+              if (found) openVerifyModal(found.id);
+              else alert(`Участник с кодом ${decodedText} не найден в базе!`);
+            }
+          }
+        );
+      } catch (err) {
+        alert('Не удалось открыть камеру. Проверьте разрешение камеры или откройте страницу по HTTPS.\n\nОшибка: ' + err);
+        stopScanner();
+      }
+    }
+
+    async function stopScanner() {
+      if (html5Qr) {
+        try { await html5Qr.stop(); html5Qr.clear(); } catch {}
+        html5Qr = null;
+      }
+      closeModal('scannerModal');
+    }
+
+    function exportReport() {
+      const rows = [['№', 'Код QR', 'ФИО', 'Дата рождения', 'Телефон', 'Город', 'Пол', 'Формат', 'Статус выдачи', 'Время выдачи', 'Волонтёр']];
+      participants.forEach(p => {
+        rows.push([
+          p.id,
+          `AK2027-${pad3(p.id)}`,
+          p.name,
+          p.dob,
+          digitsOnly(p.phone),
+          p.city || '',
+          p.gender,
+          p.is_online ? 'Онлайн' : 'Офлайн',
+          p.checked_in ? 'Выдано' : 'Не выдано',
+          formatTime(p.checked_in_at),
+          p.checked_in_by || ''
+        ]);
+      });
+      const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Aktobe_StayYoung_2027_Checkin_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+    }
+
+    function handleCsvUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const lines = reader.result.split(/\r?\n/).filter(l => l.trim());
+        const existingIds = new Set(participants.map(p => p.id));
+        const toInsert = [];
+        lines.slice(1).forEach(line => {
+          const cols = line.split(/[,;]/).map(s => s.replace(/^"|"$/g, '').trim());
+          if (cols.length < 6) return;
+          const id = parseInt(cols[5], 10);
+          if (!id || existingIds.has(id)) return;
+          const row = {
+            id,
+            name: cols[0] || '',
+            dob: cols[1] || '',
+            phone: digitsOnly(cols[2] || ''),
+            email: cols[3] || '',
+            gender: (cols[4] || '').toLowerCase().startsWith('ж') ? 'Ж' : 'М',
+            city: (cols[6] || 'Актобе').replace('&ouml;', 'ö'),
+            is_online: false,
+            checked_in: false,
+            checked_in_at: null,
+            checked_in_by: null
+          };
+          toInsert.push(row);
+          existingIds.add(id);
+        });
+
+        if (toInsert.length > 0 && sb && isCloudReady) {
+          const { error } = await sb.from(TABLE_PARTICIPANTS).upsert(toInsert, { onConflict: 'id', ignoreDuplicates: true });
+          if (error) alert('Ошибка загрузки в Supabase: ' + error.message);
+        }
+        participants = participants.concat(toInsert).sort((a, b) => a.id - b.id);
+        saveLocalCache();
+        renderList();
+        alert(`Импорт завершён! Добавлено новых участников: ${toInsert.length}. Всего в базе: ${participants.length}.`);
+      };
+      reader.readAsText(file, 'UTF-8');
+      e.target.value = '';
+    }
+
+    document.getElementById('searchInput').addEventListener('input', renderList);
+    document.getElementById('btnScanQR').addEventListener('click', startScanner);
+    document.getElementById('btnCloseScanner').addEventListener('click', stopScanner);
+    document.getElementById('btnExportCsv').addEventListener('click', exportReport);
+    document.getElementById('btnRefresh').addEventListener('click', loadFromSupabase);
+    document.getElementById('btnImportCsv').addEventListener('click', () => document.getElementById('csvFileInput').click());
+    document.getElementById('csvFileInput').addEventListener('change', handleCsvUpload);
+
+    document.querySelectorAll('.filter-tab[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-tab[data-filter]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter;
+        renderList();
+      });
+    });
+
+    initPinGate();
+    loadLocalFallback();
+    renderList();
+    loadFromSupabase().then(subscribeRealtime);
+  </script>
+</body>
+</html>

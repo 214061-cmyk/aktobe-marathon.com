@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Мой QR-пропуск — STAY YOUNG • AQTOBE 01.01.2027</title>
+  <script src="winter-checkin-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 50% 0%, #0f2942 0%, #071324 55%, #030712 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+      padding: 20px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 460px;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #7dd3fc;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.8px;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 800;
+      line-height: 1.2;
+      background: linear-gradient(135deg, #ffffff 25%, #7dd3fc 75%, #38bdf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 8px;
+    }
+    .sub {
+      font-size: 13px;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+    .search-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.5);
+      margin-bottom: 20px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: #cbd5e1;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 8px;
+    }
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+    input[type="text"] {
+      flex: 1;
+      background: #0b1324;
+      border: 1.5px solid #334155;
+      color: #ffffff;
+      border-radius: 12px;
+      padding: 13px 14px;
+      font-size: 16px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input[type="text"]:focus {
+      border-color: #38bdf8;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #06b6d4);
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 13px 18px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(6, 182, 212, 0.3);
+    }
+    button.primary:active { transform: scale(0.98); }
+    .hint {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 8px;
+    }
+    .error-box {
+      display: none;
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .pass-list {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .pass-card {
+      background: linear-gradient(160deg, #0f172a 0%, #0c2340 55%, #082f49 100%);
+      border: 1.5px solid rgba(56, 189, 248, 0.45);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.65), 0 0 30px rgba(56, 189, 248, 0.15);
+    }
+    .pass-top {
+      background: linear-gradient(90deg, #0284c7, #06b6d4);
+      padding: 12px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 800;
+      font-size: 12px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: #fff;
+    }
+    .pass-body {
+      padding: 22px 20px;
+      text-align: center;
+    }
+    .pass-id {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(250, 204, 21, 0.18);
+      border: 1px solid rgba(250, 204, 21, 0.5);
+      color: #fde047;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+    }
+    .pass-name {
+      font-size: 22px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 4px;
+    }
+    .pass-meta {
+      font-size: 13px;
+      color: #94a3b8;
+      margin-bottom: 18px;
+    }
+    .qr-box {
+      background: #ffffff;
+      padding: 14px;
+      border-radius: 18px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+      margin-bottom: 14px;
+    }
+    .qr-code-label {
+      margin-top: 8px;
+      font-family: monospace;
+      font-size: 15px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: 2px;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      text-align: left;
+      background: rgba(2, 6, 23, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 16px;
+      font-size: 12px;
+    }
+    .info-item span {
+      display: block;
+      color: #64748b;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      margin-bottom: 2px;
+    }
+    .info-item strong {
+      color: #e2e8f0;
+      font-size: 13px;
+    }
+    .btn-save {
+      width: 100%;
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-save:hover {
+      background: rgba(56, 189, 248, 0.3);
+      color: #fff;
+    }
+    .tip {
+      margin-top: 12px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="pill">AQTOBE MARATHON • 01.01.2027</div>
+      <h1>Получить QR-пропуск участника</h1>
+      <p class="sub">Новогодний забег «STAY YOUNG». Покажите этот QR-код и удостоверение (Kaspi / eGov) волонтёру на выдаче стартового пакета.</p>
+    </div>
+
+    <div class="search-card">
+      <label for="phoneInput">Введите номер телефона или фамилию</label>
+      <div class="input-row">
+        <input id="phoneInput" type="text" placeholder="Например: 77076086930 или 6930" autocomplete="tel" />
+        <button class="primary" id="btnFind">Найти</button>
+      </div>
+      <div class="hint">Если на один номер зарегистрирована семья — покажем пропуски для всех.</div>
+      <div class="error-box" id="errorBox"></div>
+    </div>
+
+    <div class="pass-list" id="passList"></div>
+  </div>
+
+  <script>
+    const participants = window.WINTER_2027_PARTICIPANTS || [];
+    const input = document.getElementById('phoneInput');
+    const btnFind = document.getElementById('btnFind');
+    const errorBox = document.getElementById('errorBox');
+    const passList = document.getElementById('passList');
+
+    function digitsOnly(str) {
+      return String(str || '').replace(/\D/g, '');
+    }
+
+    function pad3(n) {
+      return String(n).padStart(3, '0');
+    }
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = 'block';
+      passList.innerHTML = '';
+    }
+
+    function clearError() {
+      errorBox.style.display = 'none';
+    }
+
+    function findPasses(rawQuery) {
+      clearError();
+      const q = (rawQuery || '').trim();
+      const d = digitsOnly(q);
+
+      if (q.length < 4) {
+        showError('Введите минимум 4 последние цифры номера телефона или фамилию.');
+        return;
+      }
+
+      let matches = [];
+      if (d.length >= 4 && d.length === q.replace(/[\s\-\+\(\)]/g, '').length) {
+        // Phone lookup (match full normalized phone or last 7-10 digits or exact last 4 digits)
+        const last10 = d.length >= 10 ? d.slice(-10) : d;
+        matches = participants.filter(p => {
+          const pd = digitsOnly(p.phone);
+          return pd.endsWith(last10) || pd.includes(d);
+        });
+      } else {
+        // Name lookup (require full surname match >= 4 chars to protect privacy)
+        const ql = q.toLowerCase();
+        matches = participants.filter(p => p.name.toLowerCase().includes(ql));
+        if (matches.length > 5) {
+          showError('Найдено слишком много совпадений. Уточните номер телефона полностью (например, 77071234567).');
+          return;
+        }
+      }
+
+      if (matches.length === 0) {
+        showError('Участник не найден. Проверьте номер телефона, указанный при регистрации на aktobe-marathon.kz.');
+        return;
+      }
+
+      renderPasses(matches);
+    }
+
+    function renderPasses(list) {
+      passList.innerHTML = '';
+      list.forEach(p => {
+        const code = `AK2027-${pad3(p.id)}`;
+        const card = document.createElement('div');
+        card.className = 'pass-card';
+        card.innerHTML = `
+          <div class="pass-top">
+            <span>❄️ STAY YOUNG • 2027</span>
+            <span>01.01.2027</span>
+          </div>
+          <div class="pass-body">
+            <div class="pass-id">УЧАСТНИК № ${pad3(p.id)}</div>
+            <div class="pass-name">${escapeHtml(p.name)}</div>
+            <div class="pass-meta">${escapeHtml(p.city || 'Актобе')} • ${p.gender === 'Ж' ? 'Женский' : 'Мужской'}</div>
+            <div class="qr-box">
+              <div id="qr-${p.id}"></div>
+              <div class="qr-code-label">${code}</div>
+            </div>
+            <div class="info-grid">
+              <div class="info-item"><span>Локация</span><strong>Триатлон Парк</strong></div>
+              <div class="info-item"><span>Сбор / Старт</span><strong>09:50 / 10:00</strong></div>
+              <div class="info-item"><span>Дата рождения</span><strong>${escapeHtml(p.dob)}</strong></div>
+              <div class="info-item"><span>Код выдачи</span><strong>${code}</strong></div>
+            </div>
+            <button class="btn-save" onclick="downloadPass(${p.id})">⬇️ Сохранить QR-пропуск (картинка)</button>
+            <div class="tip">Сделайте скриншот или сохраните картинку — она работает без интернета!</div>
+          </div>
+        `;
+        passList.appendChild(card);
+
+        new QRCode(document.getElementById(`qr-${p.id}`), {
+          text: code,
+          width: 190,
+          height: 190,
+          colorDark: '#0f172a',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.H
+        });
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    window.downloadPass = function(id) {
+      const p = participants.find(x => x.id === id);
+      if (!p) return;
+      const qrEl = document.querySelector(`#qr-${id} canvas`) || document.querySelector(`#qr-${id} img`);
+      if (!qrEl) return;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 960;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 720, 960);
+      grad.addColorStop(0, '#0f172a');
+      grad.addColorStop(0.55, '#0c2340');
+      grad.addColorStop(1, '#082f49');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 720, 960);
+
+      // Header bar
+      const topGrad = ctx.createLinearGradient(0, 0, 720, 0);
+      topGrad.addColorStop(0, '#0284c7');
+      topGrad.addColorStop(1, '#06b6d4');
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(0, 0, 720, 92);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 28px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('AQTOBE MARATHON • STAY YOUNG 2027', 360, 58);
+
+      // ID Pill
+      const code = `AK2027-${pad3(p.id)}`;
+      ctx.fillStyle = '#fde047';
+      ctx.font = 'bold 28px Segoe UI, sans-serif';
+      ctx.fillText(`УЧАСТНИК № ${pad3(p.id)}`, 360, 165);
+
+      // Name
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 40px Segoe UI, sans-serif';
+      ctx.fillText(p.name, 360, 225);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '24px Segoe UI, sans-serif';
+      ctx.fillText(`${p.city || 'Актобе'} • 01.01.2027 • Триатлон Парк`, 360, 270);
+
+      // White QR card
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(160, 315, 400, 445, 28);
+      ctx.fill();
+
+      ctx.drawImage(qrEl, 195, 345, 330, 330);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 34px monospace';
+      ctx.fillText(code, 360, 728);
+
+      // Footer
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = 'bold 24px Segoe UI, sans-serif';
+      ctx.fillText('Сбор 09:50  •  Старт 10:00  •  Триатлон Парк', 360, 835);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '20px Segoe UI, sans-serif';
+      ctx.fillText('Покажите этот QR-код и удостоверение на выдаче стартового пакета', 360, 885);
+
+      const link = document.createElement('a');
+      link.download = `QR_${code}_${p.name.replace(/\s+/g, '_')}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    };
+
+    btnFind.addEventListener('click', () => findPasses(input.value));
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') findPasses(input.value); });
+
+    // Support direct URL parameter: winter-pass.html?id=42 or ?phone=77076086930
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('id')) {
+      const found = participants.find(p => String(p.id) === params.get('id'));
+      if (found) renderPasses([found]);
+    } else if (params.get('phone')) {
+      input.value = params.get('phone');
+      findPasses(params.get('phone'));
+    }
+  </script>
+</body>
+</html>
